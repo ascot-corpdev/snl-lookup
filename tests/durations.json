@@ -54,6 +54,7 @@
  "functions/sets_test.ts": 1,
  "functions/signinalerts_test.ts": 7,
  "functions/signins_migration_test.ts": 1,
+ "functions/slowstep_test.ts": 1,
  "functions/snapshotask_test.ts": 1,
  "functions/snowflake_test.ts": 1,
  "functions/spgmi_test.ts": 1,

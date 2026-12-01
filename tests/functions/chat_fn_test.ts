@@ -520,25 +520,29 @@ function world(script: Parameters<typeof fakeAnthropic>[0], opts: Opts = {}) {
   void dead;
 }
 {
-  // a step that keeps dying
+  // a step that keeps dying (each call dies straight away, so it is an early stop: slowstep_test.ts has the rest)
   let hangs = 0;
   const w = world([{ content: [say("never delivered")] }, { content: [say("never delivered")] }, { content: [say("never delivered")] }], { claudeFetch: (inner) => ((input: string | URL | Request, init?: RequestInit) => {
     if (new URL(String(input)).pathname === "/v1/messages") { hangs++; return never<Response>(); }
     return inner(input, init);
   }) as typeof fetch });
-  const r = await w.post({ action: "ask", question: "A question whose first step never comes back." });
+  const timer = () => () => {};   // the reply's timer never fires: the function call dies first
+  const r = await w.post({ action: "ask", question: "A question whose first step never comes back." }, { timer });
   const id = r.body.jobId;
   await until(() => hangs === 1, "the first call to Claude");
   w.pending.length = 0;
   w.clock.now += 46_000;
-  ok("the first pick-up tries the step again", (await w.post({ action: "continue", jobId: id })).body.resumed === true);
+  ok("the first pick-up tries the step again", (await silently(() => w.post({ action: "continue", jobId: id }, { timer }))).body.resumed === true);
   await until(() => hangs === 2, "the second call to Claude");
   w.pending.length = 0;
   w.clock.now += 46_000;
-  const third = await w.post({ action: "continue", jobId: id });
-  await w.settle();
-  ok("a step that has died twice is not tried a third time: the answer ends, saying one step takes longer than Supabase lets a function run", third.body.resumed === true && hangs === 2 && w.job(id).status === "error" && w.job(id).error === TOO_SLOW && /takes longer than Supabase lets a function run/.test(TOO_SLOW), { hangs, status: w.job(id).status, error: w.job(id).error });
-  ok("its saved place is cleared", !w.db.states.has(id) && w.job(id).segments === 2);
+  ok("so does the second, now that a step has three tries", (await silently(() => w.post({ action: "continue", jobId: id }, { timer }))).body.resumed === true);
+  await until(() => hangs === 3, "the third call to Claude");
+  w.pending.length = 0;
+  w.clock.now += 46_000;
+  const third = await silently(async () => { const t = await w.post({ action: "continue", jobId: id }, { timer }); await w.settle(); return t; });
+  ok("a step that has died three times is not tried a fourth time: the answer ends, saying Supabase stopped it and it wasn't the time limit", third.body.resumed === true && hangs === 3 && w.job(id).status === "error" && /^Supabase stopped this answer \d+ seconds into a step, three times\. That is not the time limit/.test(w.job(id).error!) && typeof TOO_SLOW === "string", { hangs, status: w.job(id).status, error: w.job(id).error });
+  ok("its saved place is cleared", !w.db.states.has(id) && w.job(id).segments === 3);
 }
 {
   // the segment limit

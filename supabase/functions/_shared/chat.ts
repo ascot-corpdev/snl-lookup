@@ -293,8 +293,92 @@ export type ChatState = {
   /** Anthropic refused the strict tools' grammar once in this answer, so every later step (and the summaries after
       it) sends the same tools with strict off: the same tools on every step keeps the prompt cache. */
   looseTools?: boolean;
+  /** Claude's effort for the rest of this answer, lowered after a step ran out of time or was stopped (missing is
+      "high"). Kept, so every later step sends the same request and reads the prompt cache. */
+  effort?: Effort;
+  /** The reply in flight, saved before it is sent, so the pick-up after a function call that died can tell how far
+      into the reply it died. Cleared once the reply comes back. */
+  reply?: { at: number; allowMs: number; full: boolean; effort: Effort; attempt: number };
+  /** Each reply that ran out of time or was found dead, so the answer can say what happened if it gives up. */
+  slow?: SlowRec[];
 };
 export type Turn = { question: string; answer: string };
+
+// ---------- a step that takes too long ----------
+
+export type Effort = "high" | "medium" | "low";
+/** One reply that didn't come back. kind: "time" (stopped by the app's timer), "late" (the function call died close
+    to the reply's allowance, so taken as the time limit) or "early" (it died well before: not the clock). full: the
+    reply had a whole function call to itself. counted: it counts as one of STEP_TRIES attempts at its step. started:
+    what Claude was writing when it stopped ("unknown" for a call that died). */
+export type SlowRec = { kind: "time" | "late" | "early"; ranMs: number; allowMs: number; attempt: number; effort: Effort; full: boolean; counted: boolean;
+  started: "text" | "thinking" | "tool" | "nothing" | "unknown"; textChars: number | null };
+
+/** How long before the end of the call's safe time (its slice plus SPARE_MS) a reply is stopped. What follows the stop
+    is three small database writes (the saved place, a progress line, the paused status), each normally well under a
+    second; 5 seconds covers them with room, and the call still ends 20 seconds inside Supabase's limit (110 + 25 of 150
+    seconds by default). */
+export const REPLY_MARGIN_MS = 5_000;
+/** Attempts at one step that had a whole function call (high, medium, then low effort) before the answer gives up. */
+export const STEP_TRIES = 3;
+/** A reply found dead is taken as out of time when its last sign of life came within this long of its allowance. The
+    heartbeat is refreshed at least every 15 seconds while a reply streams or a lookup runs, so a death at the limit
+    can look up to 15 seconds earlier than it was. */
+export const LATE_MS = 20_000;
+/** The progress line when a step is tried again in a lighter way. */
+export const LIGHTER_STEP = "Claude's reply was taking too long for one step. Trying again in a lighter way.";
+export const STOPPED_STEP = "This answer was stopped part way through a step. Trying again in a lighter way.";
+/** Told to Claude once for each step down, after the content of the last user message, and kept in the conversation. */
+export const LIGHTER_NOTE = "Note from the app: your last reply ran out of the time allowed for one step and was not kept. Reply more briefly this time: think only as much as the question needs, make at most a few lookups in one step, and if the answer is long give the essentials first.";
+/** The limit note on an answer finished at a lower effort. */
+export const lighterCap = (effort: Effort) => `One step took too long, so this answer was finished with Claude thinking less deeply (${effort} effort).`;
+
+/** Lowers the answer's effort one level and tells Claude once, after the last user message's content (tool results
+    stay first). Returns false when it is already as low as it goes. */
+export function lighten(st: ChatState): boolean {
+  const now = st.effort ?? "high", next: Effort = now === "high" ? "medium" : "low";
+  if (now === next) return false;
+  st.effort = next;
+  const last = st.messages.at(-1);
+  if (last?.role === "user") {
+    const content: Anthropic.Beta.BetaContentBlockParam[] = typeof last.content === "string" ? [{ type: "text", text: last.content }] : [...last.content];
+    content.push({ type: "text", text: LIGHTER_NOTE });
+    st.messages[st.messages.length - 1] = { role: "user", content };
+  }
+  return true;
+}
+
+const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : n === 3 ? "three times" : `${n} times`);
+const secs = (ms: number) => Math.round(ms / 1000);
+const secsText = (list: number[]) => {
+  const lo = Math.min(...list), hi = Math.max(...list);
+  return lo === hi ? `${lo} seconds` : `between ${lo} and ${hi} seconds`;
+};
+
+/** What the user is told when a step has failed STEP_TRIES times, built from what was recorded about each attempt. */
+export function slowStepMessage(st: Pick<ChatState, "slow" | "tries">): string {
+  const recs = (st.slow ?? []).filter((r) => r.counted).slice(-Math.max(1, st.tries));
+  if (!recs.length) return TOO_SLOW;
+  const timed = recs.filter((r) => r.kind !== "early"), early = recs.filter((r) => r.kind === "early");
+  const lastEffort = recs.at(-1)!.effort;
+  if (!early.length) {
+    return `Claude's reply for one step was still being written after ${secsText(timed.map((r) => secs(r.ranMs)))}, ${times(recs.length)}, the last at ${lastEffort} effort. `
+      + "That is longer than Supabase lets one function call run on this plan. Ask a narrower question (fewer companies, years, figures or documents), or ask for a shorter answer. "
+      + "A paid Supabase plan allows longer steps (README, Supabase limits).";
+  }
+  if (!timed.length) {
+    return `Supabase stopped this answer ${secsText(early.map((r) => secs(r.ranMs)))} into a step, ${times(recs.length)}. `
+      + "That is not the time limit: it points to its processing or memory limit (README, Supabase limits). Ask a narrower question; if it keeps happening, tell the site owner, with the time.";
+  }
+  return `One step of this answer stopped ${times(recs.length)}: ${times(timed.length)} Claude's reply was still being written when the time Supabase allows one function call ran out (after ${secsText(timed.map((r) => secs(r.ranMs)))}), `
+    + `and ${times(early.length)} Supabase stopped it ${secsText(early.map((r) => secs(r.ranMs)))} in, which points to its processing or memory limit. `
+    + "Ask a narrower question (fewer companies, years, figures or documents), or ask for a shorter answer (README, Supabase limits). If it keeps happening, tell the site owner, with the time.";
+}
+
+/** One log line for a reply that ran out of time or was found dead: numbers only, nothing from the conversation. */
+function logSlow(r: SlowRec): void {
+  console.error(`slow step: ${r.kind === "time" ? "reply ran out of time" : r.kind === "late" ? "call died near the time limit" : "call died early"} after ${secs(r.ranMs)} s of ${secs(r.allowMs)} s allowed; attempt ${r.attempt}; effort ${r.effort}; ${r.full ? "whole call" : "part of a call"}; ${r.counted ? "counted" : "not counted"}; writing: ${r.started}${r.textChars !== null ? `, ${r.textChars} characters of text` : ""}`);
+}
 
 // ---------- what an answer costs ----------
 
@@ -442,7 +526,10 @@ export function newState(question: string, history: Turn[], today: string, scree
 export type ChatCtx = {
   db: Db; env: Env; fetch: typeof fetch; anthropicFetch?: typeof fetch; gate?: Gate;
   now: () => number; sleep: (ms: number) => Promise<void>; sliceMs: number;
+  /** Runs fire after ms and returns a cancel. setTimeout unless a test gives its own, on its own clock. */
+  timer?: (fire: () => void, ms: number) => () => void;
 };
+const realTimer = (fire: () => void, ms: number) => { const t = setTimeout(fire, ms); return () => clearTimeout(t); };
 
 const SPARE_MS = 25_000;   // how far past its time slice a function call can safely run
 
@@ -473,6 +560,8 @@ export async function clearOld(db: Db, ctx: Pick<ChatCtx, "env" | "anthropicFetc
 /** A failure with a message that is safe and useful to show the user as is. */
 export class Plain extends Error {}
 
+/** The old message, kept for an answer that gives up with nothing recorded about its attempts (saved before this
+    was tracked). slowStepMessage builds the message from the record otherwise. */
 export const TOO_SLOW = "One step of this answer takes longer than Supabase lets a function run. Ask a narrower question, for example fewer companies or fewer documents. A paid Supabase plan allows longer steps (README, Supabase limits).";
 
 const text = (v: unknown): string | null => (v === null || v === undefined || v === "" || typeof v === "object" ? null : String(v));
@@ -633,7 +722,7 @@ export function partReadNotes(docs: DocRec[]): string[] {
 
 /** Runs an answer until it finishes, fails, or this function call's time slice is used up (status "paused").
     The job must already be claimed ("running") by this caller. */
-export async function runJob(jobId: string, ctx: ChatCtx): Promise<void> {
+export async function runJob(jobId: string, ctx: ChatCtx, pickedUp: { heartbeatAt?: string } = {}): Promise<void> {
   const { db } = ctx, started = ctx.now();
   const job = await db.getJob(jobId), st = await db.getJobState(jobId) as ChatState | null;
   if (!job) return;
@@ -695,13 +784,34 @@ export async function runJob(jobId: string, ctx: ChatCtx): Promise<void> {
         break;
       }
 
-      // A step that keeps dying takes longer than a function call may run: stop instead of looping.
-      if (st.tries >= 2) throw new Plain(TOO_SLOW);
+      // The last function call died while a reply was in flight (or during the lookups after it, before the next save).
+      // How long it had run tells a time-out from an early stop (CPU, memory or a crash).
+      if (st.reply) {
+        const r = st.reply, beat = pickedUp.heartbeatAt ? Date.parse(pickedUp.heartbeatAt) : NaN;
+        const ranMs = Number.isFinite(beat) ? Math.max(0, beat - r.at) : r.allowMs;
+        const late = ranMs >= r.allowMs - LATE_MS;
+        // A reply that had only part of a call and died at its limit is tried again unchanged, and not counted.
+        const counted = r.full || !late;
+        const rec: SlowRec = { kind: late ? "late" : "early", ranMs, allowMs: r.allowMs, attempt: r.attempt, effort: r.effort, full: r.full, counted, started: "unknown", textChars: null };
+        (st.slow ??= []).push(rec);
+        logSlow(rec);
+        delete st.reply;
+        if (!counted) st.tries = Math.max(0, st.tries - 1);
+        else if (st.tries < STEP_TRIES && lighten(st)) await step(late ? LIGHTER_STEP : STOPPED_STEP);
+        await commit();
+      }
+      // A step that keeps failing takes longer than a function call may run: stop instead of looping.
+      if (st.tries >= STEP_TRIES) throw new Plain(slowStepMessage(st));
       st.tries++;
+      const full = stepsThisCall === 0;
+      // The reply must stop while this call can still save its place: the end of the slice plus the spare, less a margin.
+      const replyEnd = started + ctx.sliceMs + SPARE_MS - REPLY_MARGIN_MS;
+      st.reply = { at: ctx.now(), allowMs: Math.max(1, replyEnd - ctx.now()), full, effort: st.effort ?? "high", attempt: st.tries };
       await commit();
 
       stepsThisCall++;
-      let partial = "", wrote = 0;
+      let partial = "", wrote = 0, timedOut = false;
+      let live: { currentMessage: Anthropic.Beta.BetaMessage | undefined } | null = null;
       const asked = ctx.now();
       const ask = () => {
         const stream = client.beta.messages.stream({
@@ -709,7 +819,7 @@ export async function runJob(jobId: string, ctx: ChatCtx): Promise<void> {
           // If Claude's safety checks decline, the API re-runs the request on Anthropic's recommended fallback model.
           betas: [FALLBACK_BETA], fallbacks: "default",
           thinking: { type: "adaptive" },
-          output_config: { effort: "high" },
+          output_config: { effort: st.effort ?? "high" },
           cache_control: { type: "ephemeral" },
           system, tools: toolsFor(st), messages: st.messages,
           // Once the lookup limit is reached the next reply must be the answer. Changing tool_choice would throw away
@@ -720,19 +830,47 @@ export async function runJob(jobId: string, ctx: ChatCtx): Promise<void> {
           partial += delta;
           if (ctx.now() - wrote > 2000) { wrote = ctx.now(); db.updateJob(jobId, { partial }).catch(() => {}); }
         });
-        return stream.finalMessage();
+        live = stream;
+        // Stopped when this call's time runs out, so the call saves its place instead of being killed mid-reply.
+        const cancel = (ctx.timer ?? realTimer)(() => { timedOut = true; stream.abort(); }, Math.max(1, replyEnd - ctx.now()));
+        return stream.finalMessage().finally(cancel);
       };
-      let message: Anthropic.Beta.BetaMessage;
+      let message: Anthropic.Beta.BetaMessage | null = null;
       try { message = await ask(); }
       catch (e) {
         // Anthropic refused the strict tools' grammar (a 400, not billed): the same step once more with strict off,
         // and strict stays off for the rest of the answer. Any other failure, or a second refusal, ends the answer.
-        if (st.looseTools || !schemaRefused(e)) throw e;
-        console.error(`Anthropic refused the strict tools, so this answer carries on with strict off: ${anthropicReason(e)}`);
-        st.looseTools = true;
-        await commit();
-        message = await ask();
+        if (!timedOut) {
+          if (st.looseTools || !schemaRefused(e)) throw e;
+          console.error(`Anthropic refused the strict tools, so this answer carries on with strict off: ${anthropicReason(e)}`);
+          st.looseTools = true;
+          await commit();
+          try { message = await ask(); } catch (e2) { if (!timedOut) throw e2; }
+        }
       }
+      if (!message) {
+        // The reply ran out of time: not a failure of the answer. Its tool calls are never run.
+        const part = (live as { currentMessage: Anthropic.Beta.BetaMessage | undefined } | null)?.currentMessage;
+        // Tokens of a reply cut off part way are billed but can't be counted fully: what the API reported is counted,
+        // and the answer's cost shows as n/d, as for the summaries after an answer.
+        if (part?.usage) { addUsage(st, part.model || model, part.usage); st.unpriced = true; }
+        const lastBlock = part?.content?.at(-1)?.type;
+        const r = st.reply!;
+        const rec: SlowRec = { kind: "time", ranMs: ctx.now() - asked, allowMs: r.allowMs, attempt: r.attempt, effort: r.effort, full, counted: full,
+          started: partial ? "text" : lastBlock === "text" ? "text" : lastBlock === "thinking" || lastBlock === "redacted_thinking" ? "thinking" : lastBlock === "tool_use" ? "tool" : "nothing", textChars: partial.length };
+        (st.slow ??= []).push(rec);
+        logSlow(rec);
+        delete st.reply;
+        // A reply that had only part of this call is tried again first thing in the next call, unchanged and not counted.
+        if (!full) st.tries = Math.max(0, st.tries - 1);
+        else if (st.tries >= STEP_TRIES) throw new Plain(slowStepMessage(st));
+        else lighten(st);
+        await commit();
+        await step(full ? LIGHTER_STEP : "Saved progress. Carrying on.");
+        await db.updateJob(jobId, { status: "paused", partial: "" });
+        return;
+      }
+      delete st.reply;
       st.longestMs = Math.max(st.longestMs ?? 0, ctx.now() - asked);
       st.tries = 0;
       st.model = message.model;
@@ -781,6 +919,7 @@ export async function runJob(jobId: string, ctx: ChatCtx): Promise<void> {
     }
 
     for (const line of partReadNotes(st.docs)) cap(line);
+    if (st.effort && st.effort !== "high") cap(lighterCap(st.effort));
     const result = {
       answer: st.final!.answer, sources: st.final!.sources, table, lookups: st.lookups, caps: st.caps, model: st.model,
       usage: answerUsage(st),
@@ -870,7 +1009,7 @@ export async function digestAfterAnswer(ctx: ChatCtx, st: ChatState, client: Ant
       model, max_tokens: AFTER_ANSWER.maxTokens,
       betas: [FALLBACK_BETA], fallbacks: "default",
       thinking: { type: "adaptive" },
-      output_config: { effort: "high" },
+      output_config: { effort: st.effort ?? "high" },
       cache_control: { type: "ephemeral" },
       system, tools: toolsFor(st), messages,
     });
