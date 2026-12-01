@@ -288,7 +288,7 @@ const USERS={reader2:{id:"u2", display_name:"Robin Reader", role:"reader"}, corp
   t.libFn=async()=>({status:409, body:{error:"library_full", message:"The team library is full: it holds 500 answers. Corp Dev can remove old entries to make room, then save this one again."}});
   await p.click('[data-act="lib-save"]'); await p.waitForTimeout(250);
   ok("the library is full: says so and what to do", (await t.txt("#libFormErr"))==="The team library is full: it holds 500 answers. Corp Dev can remove old entries to make room, then save this one again.");
-  t.libFn=async()=>({status:413, body:{error:"too_large", message:"This answer is too long for the team library (210 KB; the most is 150 KB). Use Export answer to share it as a Word document instead."}});
+  t.libFn=async()=>({status:413, body:{error:"too_large", message:"This answer is too long for the team library (210 KB; the most is 150 KB). Use Export to Word to share it as a Word document instead."}});
   await p.click('[data-act="lib-save"]'); await p.waitForTimeout(250);
   ok("too long for the library: says so", (await t.txt("#libFormErr")).startsWith("This answer is too long for the team library"));
   t.libFn=async()=>({status:404, body:{}});
