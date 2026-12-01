@@ -150,7 +150,7 @@ function world(secrets: Record<string, string> = SECRETS) {
   const big = await w.job(SAVER.id, { status: "done", result: { ...structuredClone(FIX.result), answer: Array.from({ length: 200 }, (_, i) => ({ text: `Line ${i} `.padEnd(800, "x"), cites: [] })) } });
   r = await w.post(SAVER, { action: "library_remove", id: [...w.db.library.values()].find((x) => x.saved_by === SAVER.id)!.id });
   r = await w.post(SAVER, { action: "library_save", jobId: big, title: "Too big" });
-  ok("an answer over 150 KB is refused with its size and another way to share it", r.status === 413 && r.body.error === "too_large" && /\d+ KB; the most is 150 KB/.test(r.body.message) && /Export answer/.test(r.body.message), r);
+  ok("an answer over 150 KB is refused with its size and another way to share it", r.status === 413 && r.body.error === "too_large" && /\d+ KB; the most is 150 KB/.test(r.body.message) && /Export to Word/.test(r.body.message), r);
   ok("and nothing was saved", ![...w.db.library.values()].some((x) => x.title === "Too big"));
 }
 

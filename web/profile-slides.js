@@ -3,6 +3,7 @@
 //
 //   SNLProfile.plan(facts)        -> [{id, label, included, reason}] in deck order; reason "" when included
 //   SNLProfile.spec(facts, text)  -> {fileName, slides:[...]} for SNLDeck.build (format described in deck.js)
+//   SNLProfile.answerSpec(m, opts) -> the same, for an Ask Claude answer (m is the page's answerDoc; see near the end)
 //
 // House style: Arial, navy text, one magenta accent (adverse figures), $M with commas and one decimal, negatives in
 // parentheses, ratios to one decimal, "n/d" for a gap, "(derived)" on calculations, a source line on every content
@@ -1495,6 +1496,236 @@
     return { fileName: name + "-profile" + (f.sample ? "-sample" : "") + (day ? "-" + day : "") + ".pptx", slides: slides };
   }
 
-  window.SNLProfile = { plan: plan, spec: spec, filingsPlan: fpPlan, filingsSpec: fpSpec, filingsCost: makeCost,
+  // =================================================================================================================
+  // ---------- an Ask Claude answer as slides, from the page's answerDoc(t) (the same parts the Word export uses) ----------
+  // =================================================================================================================
+  //   SNLProfile.answerSpec(m, opts) -> {fileName, slides} for SNLDeck.build
+  //   m: {question, asked, lines:[{bullet, heading, runs:[{text, bold}], cites}], table:{title, cols, rows, notes} | null,
+  //       caps:[text], sources:[{n, title, meta, quote}]}          opts: {day: "YYYY-MM-DD" the day it was asked}
+  // The cover gives the day only (not the time), so more of the question fits on its one line.
+  // Slides: cover; the full question when the cover had to cut it; the answer (a heading starts a slide and titles it);
+  // the table (header row on every slide, rows paged, columns split when too many to read); limits reached; sources.
+  // Text stays at the profile's body size (13pt) and is measured with the profile's line estimate: what doesn't fit
+  // goes on to another slide. A paragraph is split only when it alone is longer than a slide. Nothing is left out.
+  var A_BODY = 13, A_AFTER = 5, A_AVAIL = BOTTOM - TOP, A_INDENT = 0.3;
+  var A_SIZES = [11, 10, 9];                              // table text: the profile's usual size, then the smaller ones it uses
+  var A_SUB_W = 11.0, A_SUB_PT = 20;                      // the cover subtitle: one line in the placeholder
+  var A_NUM = /^[(\-+−]?[$£€]?\s?\d[\d,]*(\.\d+)?\s?(%|x|M|B|K|bn|pts?|bps)?\)?$/i;
+  function aLineH(pt) { return pt * 1.2 / 72; }
+  // the width a paragraph's words wrap in: a text box (margins 0.02 and an allowance), or a bullet's indent as the profile measures it
+  function aInner(p) { return (p.indent ? W - A_INDENT : W) - (p.kind === "b" ? 0.24 : 0.1); }
+  function aPara(kind, runs, o) {
+    o = o || {};
+    var p = { kind: kind, indent: !!o.indent, after: num(o.after) ? o.after : A_AFTER,
+      runs: runs.filter(function (r) { return r && String(r.text == null ? "" : r.text) !== ""; }).map(function (r) { return { text: String(r.text), bold: !!r.bold, italic: !!(r.italic || o.italic) }; }) };
+    p.h = lineCount(p.runs, A_BODY, aInner(p)) * aLineH(A_BODY) + p.after / 72;
+    return p;
+  }
+  // a paragraph longer than a slide, cut between words into pieces that each fit (the profile's wrap, word by word)
+  function aSplit(p, avail) {
+    var width = aInner(p), maxLines = Math.max(1, Math.floor((avail - p.after / 72) / aLineH(A_BODY) + 1e-9));
+    var toks = [];
+    p.runs.forEach(function (r) { r.text.split(/(\s+)/).forEach(function (w) { if (w) toks.push({ w: w, bold: r.bold, italic: r.italic }); }); });
+    var pieces = [], cur = [], lines = 1, at = 0;
+    toks.forEach(function (x) {
+      var ww = textWidth(x.w, A_BODY, x.bold), space = /^\s+$/.test(x.w);
+      if (space) { if (cur.length) { cur.push(x); at += ww; } return; }
+      var l = lines, c = at;
+      if (c + ww > width && c > 0) { l++; c = ww; } else c += ww;
+      while (c > width) { l++; c -= width; }
+      if (l > maxLines && cur.length) { pieces.push(cur); cur = [x]; lines = 1; at = ww; while (at > width) { lines++; at -= width; } return; }
+      cur.push(x); lines = l; at = c;
+    });
+    if (cur.length) pieces.push(cur);
+    return pieces.map(function (toks2) {
+      while (toks2.length && /^\s+$/.test(toks2[toks2.length - 1].w)) toks2.pop();
+      var runs = [];
+      toks2.forEach(function (x) { var last = runs[runs.length - 1]; if (last && last.bold === x.bold && last.italic === x.italic) last.text += x.w; else runs.push({ text: x.w, bold: x.bold, italic: x.italic }); });
+      return aPara(p.kind, runs, { indent: p.indent, after: p.after });
+    });
+  }
+  // blocks (arrays of paragraphs kept together when they can be) onto pages of the given height
+  function aPack(blocks, avail) {
+    var pages = [], cur = [], used = 0;
+    var add = function (p) { if (cur.length && used + p.h > avail) { pages.push(cur); cur = []; used = 0; } cur.push(p); used += p.h; };
+    blocks.forEach(function (b) {
+      var h = b.reduce(function (a, p) { return a + p.h; }, 0);
+      if (h <= avail) { if (cur.length && used + h > avail) { pages.push(cur); cur = []; used = 0; } b.forEach(function (p) { cur.push(p); used += p.h; }); return; }
+      b.forEach(function (p) { (p.h > avail ? aSplit(p, avail) : [p]).forEach(add); });
+    });
+    if (cur.length) pages.push(cur);
+    return pages;
+  }
+  // a page's paragraphs as shapes, top down: plain paragraphs in text boxes, bullets in bullet boxes
+  function aItems(page, y) {
+    var items = [], i = 0;
+    while (i < page.length) {
+      var k = page[i].kind, ind = page[i].indent, grp = [], h = 0;
+      while (i < page.length && page[i].kind === k && page[i].indent === ind) { grp.push(page[i]); h += page[i].h; i++; }
+      var x = ind ? L + A_INDENT : L, w = ind ? W - A_INDENT : W;
+      if (k === "b") items.push({ type: "bullets", x: x, y: y, w: w, h: h, size: A_BODY, after: A_AFTER, name: "Answer bullets",
+        items: grp.map(function (p) { return { level: 0, runs: p.runs }; }) });
+      else items.push({ type: "text", x: x, y: y, w: w, h: h, autofit: false, anchor: "t", name: "Answer text",
+        paras: grp.map(function (p) { return { after: p.after, runs: p.runs.map(function (r) { return { text: r.text, size: A_BODY, bold: r.bold, italic: r.italic, color: NAVY }; }) }; }) });
+      y += h;
+    }
+    return items;
+  }
+  // a slide title on one line: cut at a word with an ellipsis when too long, keeping a suffix such as " (continued)"
+  function aTitle(s, suffix) {
+    s = flat(s); suffix = suffix || "";
+    var fits = function (t) { return t.length <= 65 && textWidth(t, 28, false) <= 11.9; };
+    if (fits(s + suffix)) return s + suffix;
+    var words = s.split(" "), out = "";
+    for (var i = 0; i < words.length; i++) { var next = out ? out + " " + words[i] : words[i]; if (!fits(next + ELLIPSIS + suffix)) break; out = next; }
+    if (!out) { out = s; while (out.length > 1 && !fits(out + ELLIPSIS + suffix)) out = out.slice(0, -1); }
+    return out.replace(/[\s,;:(\-]+$/, "") + ELLIPSIS + suffix;
+  }
+  function aSource(day) {
+    var when = ymd(day) ? ", asked " + longDate(day) : "";
+    var s = "Source: Claude's answer from S&P Global Market Intelligence data" + when + ". Check it against the sources before use.";
+    if (textWidth(s, 10, false) > 11.7) s = "Source: Claude's answer from S&P Global Market Intelligence data" + when + ".";
+    return { type: "source", text: s };
+  }
+  function aRuns(l) { return (l.runs || []).map(function (r) { return { text: keepLine(r.text), bold: !!r.bold }; }).concat(l.cites ? [{ text: " " + keepLine(l.cites), bold: false }] : []); }
+  function keepLine(s) { return String(s == null ? "" : s).replace(/[\r\n\t]+/g, " "); }
+  // slides of paragraphs under one title: the title, then "(continued)" on the slides after it
+  function aSlides(id, title, blocks, day) {
+    var pages = aPack(blocks, A_AVAIL);
+    if (!pages.length) pages = [[]];
+    return pages.map(function (pg, i) {
+      return { kind: "content", id: id, title: i ? aTitle(title, " (continued)") : aTitle(title), items: aItems(pg, TOP).concat([aSource(day)]) };
+    });
+  }
+
+  // ----- the table: columns sized to their text, numbers right-aligned, rows paged with the header repeated -----
+  function aCellLines(s, pt, w, bold) { return lineCount([{ text: s, bold: bold }], pt, w - 0.2); }
+  function aColNeeds(tb, pt) {
+    return tb.cols.map(function (c, j) {
+      var cells = [{ s: c, b: true }].concat(tb.rows.map(function (r) { return { s: r[j], b: false }; }));
+      var nat = 0, word = 0;
+      cells.forEach(function (x) { var s = flat(x.s); nat = Math.max(nat, textWidth(s, pt, x.b));
+        s.split(" ").forEach(function (w2) { word = Math.max(word, textWidth(w2, pt, x.b)); }); });
+      nat += 0.3; word += 0.3;
+      return { nat: nat, need: Math.min(W / 2, Math.max(word, Math.min(nat, 1.2))) };
+    });
+  }
+  function aSum(a, k) { return a.reduce(function (s, x) { return s + x[k]; }, 0); }
+  function aWidths(needs) {
+    var nat = aSum(needs, "nat"), need = aSum(needs, "need");
+    if (nat <= W) return needs.map(function (x) { return x.nat * W / nat; });
+    var gap = nat - need;
+    return needs.map(function (x) { return x.need + (W - need) * (gap > 0 ? (x.nat - x.need) / gap : 1 / needs.length); });
+  }
+  function aTableSlides(tb, day) {
+    var nc = tb.cols.length;
+    if (!nc) return [];
+    var numeric = tb.cols.map(function (_, j) {
+      var vals = tb.rows.map(function (r) { return flat(r[j]); }).filter(function (v) { return v && v !== "n/d"; });
+      return vals.length > 0 && vals.every(function (v) { return A_NUM.test(v); });
+    });
+    // which columns go together: all of them at the largest size that fits, or groups that repeat the first column
+    var groups = null, sizeOf = {};
+    for (var si = 0; si < A_SIZES.length && !groups; si++) {
+      var nd = aColNeeds(tb, A_SIZES[si]);
+      if (aSum(nd, "need") <= W + 1e-9) { groups = [tb.cols.map(function (_, j) { return j; })]; sizeOf[0] = A_SIZES[si]; }
+    }
+    if (!groups) {
+      var small = aColNeeds(tb, A_SIZES[A_SIZES.length - 1]);
+      groups = []; var g = [0], used = small[0].need;
+      for (var j = 1; j < nc; j++) {
+        if (g.length > 1 && used + small[j].need > W + 1e-9) { groups.push(g); g = [0]; used = small[0].need; }
+        g.push(j); used += small[j].need;
+      }
+      groups.push(g);
+      // the same number of slides, with the columns shared out evenly when they still fit that way
+      var per = Math.ceil((nc - 1) / groups.length), even = [];
+      for (var e = 1; e < nc; e += per) even.push([0].concat(tb.cols.slice(e, e + per).map(function (_, i) { return e + i; })));
+      if (even.every(function (gr) { return gr.reduce(function (a, jj) { return a + small[jj].need; }, 0) <= W + 1e-9; })) groups = even;
+      if (nc === 1) groups = [[0]];
+      groups.forEach(function (gr, k) {
+        for (var s2 = 0; s2 < A_SIZES.length; s2++) { var n2 = aColNeeds(tb, A_SIZES[s2]); if (gr.reduce(function (a, jj) { return a + n2[jj].need; }, 0) <= W + 1e-9 || s2 === A_SIZES.length - 1) { sizeOf[k] = A_SIZES[s2]; break; } }
+      });
+    }
+    var notes = (tb.notes || []).map(function (n) { return [aPara("p", [{ text: keepLine(n), italic: true }])]; });
+    var notesH = notes.reduce(function (a, b) { return a + b[0].h; }, 0), GAP = 0.15;
+    var slides = [];
+    groups.forEach(function (gr, k) {
+      var pt = sizeOf[k], needs = aColNeeds(tb, pt), colW = aWidths(gr.map(function (jj) { return needs[jj]; }));
+      var rowH = function (row, head) { var l = 1; gr.forEach(function (jj, c) { l = Math.max(l, aCellLines(flat(row[jj]), pt, colW[c], head)); }); return Math.max(0.25, l * aLineH(pt) + 0.1); };
+      var head = gr.map(function (jj) { return flat(tb.cols[jj]); }), hh = rowH(tb.cols, true);
+      var pages = [], cur = [], used = hh;
+      tb.rows.forEach(function (r) { var h = rowH(r, false); if (cur.length && used + h > A_AVAIL) { pages.push(cur); cur = []; used = hh; } cur.push({ r: r, h: h }); used += h; });
+      if (cur.length || !pages.length) pages.push(cur);
+      var lastGroup = k === groups.length - 1, notesApart = false;
+      if (lastGroup && notes.length) {
+        var lp = pages[pages.length - 1], lu = hh + lp.reduce(function (a, x) { return a + x.h; }, 0);
+        if (lu + GAP + notesH > A_AVAIL) {
+          var moved = lp.length > 1 ? lp[lp.length - 1] : null;
+          if (moved && hh + moved.h + GAP + notesH <= A_AVAIL) { lp.pop(); pages.push([moved]); }
+          else notesApart = true;
+        }
+      }
+      var c1 = k ? gr[1] + 1 : 1, c2 = gr[gr.length - 1] + 1;
+      var span = groups.length > 1 ? (c1 === c2 ? "column " + c1 : "columns " + c1 + " to " + c2) + " of " + nc : "";
+      pages.forEach(function (pg, i) {
+        var suffix = span ? " (" + span + (i ? ", continued" : "") + ")" : i ? " (continued)" : "";
+        var hs = [hh].concat(pg.map(function (x) { return x.h; }));
+        var items = [{ type: "table", x: L, y: TOP, colW: colW, rowH: hs, size: pt, header: true, name: "Answer table",
+          aligns: gr.map(function (jj) { return numeric[jj] ? "r" : "l"; }),
+          rows: [head].concat(pg.map(function (x) { return gr.map(function (jj) { return flat(x.r[jj]); }); })) }];
+        if (lastGroup && i === pages.length - 1 && notes.length && !notesApart) {
+          var y = TOP + hs.reduce(function (a, b) { return a + b; }, 0) + GAP;
+          items = items.concat(aItems([].concat.apply([], notes), y));
+        }
+        slides.push({ kind: "content", id: "table", title: aTitle(tb.title, suffix), items: items.concat([aSource(day)]) });
+      });
+      if (lastGroup && notesApart) aSlides("table", tb.title + " (notes)", notes, day).forEach(function (s) { slides.push(s); });
+    });
+    return slides;
+  }
+
+  function answerSpec(m, opts) {
+    m = m || {}; opts = opts || {};
+    var day = ymd(opts.day) ? String(opts.day).slice(0, 10) : "";
+    // cover: the question on one line with when it was asked; cut cleanly when it is too long
+    var q = flat(m.question), asked = day ? "Asked " + longDate(day) : "", tail = asked ? (q ? " | " : "") + asked : "", cut = false, qShown = q;
+    if (q && textWidth(q + tail, A_SUB_PT, false) > A_SUB_W) { qShown = fitText(q, A_SUB_PT, Math.max(2, A_SUB_W - textWidth(tail, A_SUB_PT, false)), false); cut = qShown !== q; }
+    var slides = [{ kind: "cover", id: "cover", kicker: "Corporate development" + (day ? " | " + monthYear(day) : ""), title: "Answer from Claude", subtitle: qShown + tail }];
+    if (cut) {
+      var ql = String(m.question || "").split(/\n/).map(flat).filter(Boolean);
+      aSlides("question", "Question", ql.map(function (l) { return [aPara("p", [{ text: l }])]; }), day).forEach(function (s) { slides.push(s); });
+    }
+    // the answer: sections start at headings
+    var sections = [], sec = null;
+    (m.lines || []).forEach(function (l) {
+      if (l && l.heading) { sec = { title: flat((l.runs || []).map(function (r) { return r.text; }).join("")), head: l, lines: [] }; sections.push(sec); return; }
+      if (!sec) { sec = { title: "", head: null, lines: [] }; sections.push(sec); }
+      sec.lines.push(l);
+    });
+    if (!sections.length) sections.push({ title: "", head: null, lines: [{ bullet: false, runs: [{ text: "No answer came back. Try rephrasing the question." }] }] });
+    sections.forEach(function (s) {
+      var title = s.title || "Answer", blocks = [];
+      // a heading cut to fit the title, or carrying citation marks, opens the body in full
+      if (s.head && (aTitle(title) !== title || s.head.cites)) blocks.push([aPara("p", aRuns(s.head).map(function (r) { return { text: r.text, bold: true }; }))]);
+      s.lines.forEach(function (l) { blocks.push([aPara(l.bullet ? "b" : "p", aRuns(l))]); });
+      aSlides("answer", title, blocks, day).forEach(function (x) { slides.push(x); });
+    });
+    if (m.table) aTableSlides(m.table, day).forEach(function (x) { slides.push(x); });
+    if (m.caps && m.caps.length) aSlides("limits", "Limits reached", m.caps.map(function (c) { return [aPara("p", [{ text: keepLine(c) }])]; }), day).forEach(function (x) { slides.push(x); });
+    if (m.sources && m.sources.length) {
+      var blocks = m.sources.map(function (s) {
+        var b = [aPara("p", [{ text: "[" + flat(s.n) + "] ", bold: true }, { text: keepLine(s.title), bold: true }], { after: 2 })];
+        if (flat(s.meta)) b.push(aPara("p", [{ text: keepLine(s.meta) }], { indent: true, after: 2 }));
+        if (flat(s.quote)) b.push(aPara("p", [{ text: "“" + keepLine(s.quote) + "”", italic: true }], { indent: true, after: 2 }));
+        var last = b[b.length - 1]; b[b.length - 1] = aPara(last.kind, last.runs, { indent: last.indent, after: 10 });
+        return b;
+      });
+      aSlides("sources", "Sources", blocks, day).forEach(function (x) { slides.push(x); });
+    }
+    return { fileName: "snl-answer" + (day ? "-" + day : "") + ".pptx", slides: slides };
+  }
+
+  window.SNLProfile = { plan: plan, spec: spec, filingsPlan: fpPlan, filingsSpec: fpSpec, filingsCost: makeCost, answerSpec: answerSpec,
     format: { money: money, millions: millions, pct: pct, pctCell: pctCell, mult: mult, shortDate: shortDate, monthYear: monthYear, trimTitle: trimTitle } };
 })();

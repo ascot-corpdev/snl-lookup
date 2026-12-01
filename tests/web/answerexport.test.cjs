@@ -1,4 +1,4 @@
-// Taking a whole answer away from the Ask Claude panel: "Export answer" (one Word document, made by the docx library
+// Taking a whole answer away from the Ask Claude panel: "Export to Word" (one Word document, made by the docx library
 // loaded on the first click) and "Copy answer" (rich text with a plain-text alternative). Checks the buttons appear
 // only on a finished answer, the library loads once, what the page hands the library, what goes on the clipboard,
 // that hostile text stays text, the answer with no table or no sources, a refused clipboard, the file name, and
@@ -83,7 +83,7 @@ let pass=0, fail=0; const ok=(n,c,x)=>{ if(c) pass++; else { fail++; console.log
   ok("a running answer has no export or copy", !!(await p.$(".ccmsg.run")) && !(await p.$('[data-act="answer-export"],[data-act="answer-copy"]')));
   await t.job("job-1",{status:"done", partial:null, result:RESULT});
   const acts=await p.$$eval("#turn-0 .ansacts button",l=>l.map(x=>x.textContent));
-  ok("a finished answer has Export answer and Copy answer", same(acts,["Export answer","Copy answer"]), acts);
+  ok("a finished answer has Export to Word, Export to PowerPoint and Copy answer", same(acts,["Export to Word","Export to PowerPoint","Copy answer"]), acts);
   ok("the controls sit after the sources", await p.evaluate(()=>{ const s=document.querySelector("#turn-0 .srcs"), a=document.querySelector("#turn-0 .ansacts"); return !!(s.compareDocumentPosition(a) & Node.DOCUMENT_POSITION_FOLLOWING); }));
   ok("a freshly asked answer is not labelled as a saved answer", !(await p.$(".turn .asked")));
   ok("the Word library isn't fetched before it is needed", t.docxLoads===0 && await p.evaluate(()=>window.docx===undefined));
@@ -130,7 +130,7 @@ let pass=0, fail=0; const ok=(n,c,x)=>{ if(c) pass++; else { fail++; console.log
     "", "Limits reached", ...RESULT.caps, "", "Sources", ...SOURCES.map(s=>s.startsWith("[")?s:"    "+s), "", FOOT].join("\n");
   ok("copied plain text: the same parts, the table as tab-separated rows", clip.text===text, clip.text);
   await p.evaluate(()=>{ window.__clipRefuse=true; }); await p.click('#turn-0 [data-act="answer-copy"]'); await p.waitForTimeout(200);
-  ok("a refused clipboard says so and suggests the export", (await t.txt("#toastRoot"))==="Your browser didn't allow copying. Use Export answer to download it as a Word document instead.");
+  ok("a refused clipboard says so and suggests the export", (await t.txt("#toastRoot"))==="Your browser didn't allow copying. Use Export to Word to download it as a Word document instead.");
   await p.evaluate(()=>{ window.__clipRefuse=false; });
 
   // ----- an answer with no table and no sources -----
@@ -165,7 +165,7 @@ let pass=0, fail=0; const ok=(n,c,x)=>{ if(c) pass++; else { fail++; console.log
   await t.say(Q1); await t.job("job-1",{status:"done", partial:null, result:RESULT});
   await p.$eval("#turn-0 .ansacts",e=>e.scrollIntoView({block:"center"}));
   ok("phone: the controls show inside the sheet, with no sideways scroll", await t.noScroll() && await p.evaluate(()=>[...document.querySelectorAll(".ansacts button,.anstable .blk-h button")].every(x=>{ const r=x.getBoundingClientRect(); return r.width>0 && r.left>=0 && r.right<=innerWidth; })));
-  ok("phone: the two controls share one row", await p.evaluate(()=>{ const [a,c]=document.querySelectorAll("#turn-0 .ansacts button"); return Math.round(a.getBoundingClientRect().top)===Math.round(c.getBoundingClientRect().top); }));
+  ok("phone: the Word and PowerPoint buttons share one row", await p.evaluate(()=>{ const [a,c]=document.querySelectorAll("#turn-0 .ansacts button"); return Math.round(a.getBoundingClientRect().top)===Math.round(c.getBoundingClientRect().top); }));
   await p.screenshot({path:OUTDIR+"/answerexport-390.png"});
   dl=await t.download(()=>p.click('#turn-0 [data-act="answer-export"]'));
   ok("phone: the export works there too", dl.name==="snl-answer-2026-11-13.docx" && flat(JSON.parse(dl.text))[1]===Q1);

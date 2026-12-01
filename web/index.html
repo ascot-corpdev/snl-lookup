@@ -2652,7 +2652,7 @@ function answerDoc(t){
     const cites=(Array.isArray(s.cites)?s.cites:[]).filter(n=>!blank(n)).map(n=>`[${oneLine(n)}]`).join("");
     ls.forEach((l,i)=>{ const tail=i===last?cites:"", m=l.match(/^\s*(?:[-*•]|\d+\.)\s+(.*)$/);
       if(m) lines.push({bullet:true, runs:boldRuns(m[1]), cites:tail});
-      else if(/^#{1,4}\s+/.test(l)) lines.push({bullet:false, runs:boldRuns(l.replace(/^#{1,4}\s+/,"")).map(x=>({text:x.text, bold:true})), cites:tail});
+      else if(/^#{1,4}\s+/.test(l)) lines.push({bullet:false, heading:true, runs:boldRuns(l.replace(/^#{1,4}\s+/,"")).map(x=>({text:x.text, bold:true})), cites:tail});
       else if(l.trim() || tail) lines.push({bullet:false, runs:boldRuns(l), cites:tail}); });
   }
   const sources=(Array.isArray(r.sources)?r.sources:[]).filter(s=>s&&!blank(s.n)).map(s=>({n:oneLine(s.n), title:blank(s.title)?"Filing document":oneLine(s.title),
@@ -2662,7 +2662,7 @@ function answerDoc(t){
     caps:(Array.isArray(r.caps)?r.caps:[]).filter(c=>!blank(c)).map(oneLine), sources};
 }
 function answerActsHTML(ti){
-  return `<div class="inline ansacts"><button type="button" class="btn sm" data-act="answer-export" data-turn="${ti}" title="Downloads the question, answer, table and sources as one Word document">Export answer</button><button type="button" class="btn sm" data-act="answer-copy" data-turn="${ti}" title="Copies the question, answer, table and sources, to paste into an email or a document">Copy answer</button></div>`;
+  return `<div class="inline ansacts"><button type="button" class="btn sm" data-act="answer-export" data-turn="${ti}" title="Downloads the question, answer, table and sources as one Word document, made in your browser">Export to Word</button><button type="button" class="btn sm" data-act="answer-pptx" data-turn="${ti}" title="Downloads the question, answer, table and sources as PowerPoint slides on the team's template, made in your browser">Export to PowerPoint</button><button type="button" class="btn sm" data-act="answer-copy" data-turn="${ti}" title="Copies the question, answer, table and sources, to paste into an email or a document">Copy answer</button></div>`;
 }
 /* The document handed to the docx library. */
 function answerDocx(m){
@@ -2734,7 +2734,29 @@ async function copyAnswer(t){
     if(!navigator.clipboard || !navigator.clipboard.write || typeof ClipboardItem==="undefined") throw new Error("no clipboard");
     await navigator.clipboard.write([new ClipboardItem({"text/html":new Blob([answerClipHTML(m)],{type:"text/html"}), "text/plain":new Blob([answerClipText(m)],{type:"text/plain"})})]);
     toast("Answer copied. Paste it into an email or a document.");
-  }catch{ toast("Your browser didn't allow copying. Use Export answer to download it as a Word document instead."); }
+  }catch{ toast("Your browser didn't allow copying. Use Export to Word to download it as a Word document instead."); }
+}
+/* The same parts as PowerPoint slides, on the template the Profile view would use next (built-in, standard, your own
+   or a file chosen just this once), with the same zip library and slide builder, loaded on the first click. Made in
+   this browser: nothing is uploaded, stored or sent, and Claude isn't asked. One file at a time, however many clicks. */
+async function exportAnswerPptx(t){
+  if(exportAnswerPptx.busy) return;
+  exportAnswerPptx.busy=true;
+  const m=answerDoc(t), pf=S.pf, d=new Date(t.asked||""), day=blank(t.asked)||isNaN(d) ? TODAY() : iso(d);
+  const fail=msg=>{ if(S.session) toast(`${String(msg||"").replace(/\s+$/,"")} Or use Export to Word to download it as a Word document instead.`); };
+  try{
+    if(!(window.JSZip && window.SNLDeck && window.SNLProfile)) toast("Getting the PowerPoint export ready…");
+    let bytes; try{ bytes=await templateBytes(pf); }catch(e){ fail(e&&e.message); return; }
+    if(!S.session) return;
+    try{ await loadProfileLibs(); }catch{ fail(PF_LIBS_ERR); return; }
+    if(!S.session) return;
+    let spec; try{ spec=window.SNLProfile.answerSpec(m, {day}); }catch(e){ fail("Couldn't lay out the slides for this answer. "+((e&&e.message)||"")); return; }
+    let out; try{ out=await window.SNLDeck.build(bytes.slice(0), spec); }catch(e){ fail("Couldn't build the PowerPoint file. "+((e&&e.message)||"Try again.")); return; }
+    if(!S.session) return;
+    const tp=pf.tpl, u=tp.used; if(u && u.level==="once" && u.ref && tp.once===u.ref){ tp.once=null; if(S.view==="profile") render(); }   // a file chosen just this once has now been used
+    document.getElementById("toastRoot").innerHTML="";
+    saveBlob(new Blob([out],{type:PPTX_TYPE}), `snl-answer-${TODAY()}.pptx`);
+  } finally { exportAnswerPptx.busy=false; }
 }
 function turnHTML(t, ti){
   const q=`${t.saved?pastLabelHTML(t):""}${t.lib?libLabelHTML(t, ti):""}<div class="ccmsg u">${esc(t.question)}</div>${t.told?`<p class="t2 told">${esc(t.told)}</p>`:""}`;
@@ -9616,6 +9638,7 @@ document.addEventListener("click", e=>{
     case "lib-remove-yes": libRemove(); break;
     case "lib-remove-no": S.lib.confirm=null; renderAsk(); break;
     case "answer-export": { const at=S.ask.turns[+t.dataset.turn]; if(at && at.status==="done") exportAnswer(at); break; }
+    case "answer-pptx": { const at=S.ask.turns[+t.dataset.turn]; if(at && at.status==="done") exportAnswerPptx(at); break; }
     case "answer-copy": { const at=S.ask.turns[+t.dataset.turn]; if(at && at.status==="done") copyAnswer(at); break; }
     case "goto-source": { const el=document.getElementById(`src-${t.dataset.turn}-${t.dataset.n}`); if(el){ document.querySelectorAll(".srcs li.hit").forEach(x=>x.classList.remove("hit")); el.classList.add("hit"); el.scrollIntoView({block:"center"}); el.querySelector("button")?.focus({preventScroll:true}); } break; }
 

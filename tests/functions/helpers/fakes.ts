@@ -476,7 +476,7 @@ export function sse(message: Record<string, any>): string {
 
 /** The Messages API and Files API. Each call to /v1/messages takes the next reply from the script; a reply can
     be a function of the request body, so a test can check what Claude was sent before answering. */
-export function fakeAnthropic(script: (Reply | ((body: any, n: number) => Reply))[]) {
+export function fakeAnthropic(script: (Reply | SlowReply | ((body: any, n: number) => Reply | SlowReply))[], opts: { advance?: (ms: number) => Promise<void> } = {}) {
   const state = { calls: [] as ClaudeCall[], uploads: [] as { id: string; size: number; type: string; bytes?: Uint8Array; name?: string }[], deleted: [] as string[], left: [...script] };
   const fetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
     const url = new URL(String(input instanceof Request ? input.url : input));
@@ -498,7 +498,9 @@ export function fakeAnthropic(script: (Reply | ((body: any, n: number) => Reply)
       state.calls.push({ body, betas: headers.get("anthropic-beta"), stream: body.stream === true });
       const next = state.left.shift();
       if (!next) return J({ type: "error", error: { type: "invalid_request_error", message: "the test script has no more replies" } }, 400);
-      const reply = typeof next === "function" ? next(body, state.calls.length) : next;
+      const got = typeof next === "function" ? next(body, state.calls.length) : next;
+      if ("slow" in got) return slowResponse(got.slow, body, state.calls.length, init.signal ?? null, opts.advance);
+      const reply = got;
       if ("error" in reply) return J({ type: "error", error: { type: reply.error.type, message: reply.error.message } }, reply.error.status, { "x-should-retry": "false" });
       const message = { id: `msg_test${state.calls.length}`, type: "message", role: "assistant", model: reply.model ?? body.model, content: reply.content,
         stop_reason: reply.stop_reason ?? (reply.content.some((b) => b.type === "tool_use") ? "tool_use" : "end_turn"), stop_sequence: null,
@@ -509,6 +511,76 @@ export function fakeAnthropic(script: (Reply | ((body: any, n: number) => Reply)
     return J({ type: "error", error: { type: "not_found_error", message: `no fake for ${method} ${url.pathname}` } }, 404);
   }) as typeof globalThis.fetch;
   return Object.assign(state, { fetch });
+}
+
+/** A streamed reply that takes time on the test's clock (slowstep_test.ts). ms: how long it takes, moved on the clock
+    with advance (which fires the test's timers), or null for a reply that never ends. With reply, the whole reply
+    streams once the time has passed. Without it, the stream starts (message_start with the given usage, then a block of
+    the kind in started, with text) and then waits, until it is stopped. A stopped request fails as an aborted fetch. */
+export type SlowReply = { slow: { ms: number | null; reply?: Extract<Reply, { content: Block[] }>; started?: "text" | "thinking" | "tool_use"; text?: string; usage?: Record<string, number> } };
+
+/** A clock-driven setTimeout for the code under test: set returns a cancel; advance moves the clock and fires what
+    falls due, in order. */
+export function fakeTimers(clock: Clock) {
+  const due: { at: number; fire: () => void; id: number }[] = [];
+  let ids = 0;
+  const t = {
+    set: (fire: () => void, ms: number) => { const id = ++ids; due.push({ at: clock.now + ms, fire, id }); return () => { const i = due.findIndex((d) => d.id === id); if (i >= 0) due.splice(i, 1); }; },
+    pending: () => due.length,
+    /** Forgets every timer, as when the function call that set them has died. */
+    clear: () => { due.length = 0; },
+    async advance(ms: number) {
+      const end = clock.now + ms;
+      for (;;) {
+        due.sort((a, b) => a.at - b.at);
+        const d = due[0];
+        if (!d || d.at > end) break;
+        due.shift();
+        clock.now = Math.max(clock.now, d.at);
+        d.fire();
+        for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+      }
+      clock.now = Math.max(clock.now, end);
+    },
+  };
+  return t;
+}
+
+function slowResponse(s: SlowReply["slow"], body: any, n: number, signal: AbortSignal | null, advance?: (ms: number) => Promise<void>): Response {
+  const enc = new TextEncoder();
+  const ev = (type: string, data: Record<string, unknown>) => enc.encode(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
+  const usage = { input_tokens: 1000, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, ...(s.usage ?? {}) };
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  const stream = new ReadableStream<Uint8Array>({
+    async start(ctrl) {
+      let stopped = false;
+      const stop = () => { if (stopped) return; stopped = true; try { ctrl.error(new DOMException("This operation was aborted", "AbortError")); } catch { /* already closed */ } };
+      if (signal?.aborted) return stop();
+      signal?.addEventListener("abort", stop);
+      if (!s.reply) {
+        ctrl.enqueue(ev("message_start", { message: { id: `msg_test${n}`, type: "message", role: "assistant", model: body.model, content: [], stop_reason: null, stop_sequence: null, usage } }));
+        if (s.started === "text") {
+          ctrl.enqueue(ev("content_block_start", { index: 0, content_block: { type: "text", text: "", citations: null } }));
+          ctrl.enqueue(ev("content_block_delta", { index: 0, delta: { type: "text_delta", text: s.text ?? "Partly written" } }));
+        } else if (s.started === "thinking") {
+          ctrl.enqueue(ev("content_block_start", { index: 0, content_block: { type: "thinking", thinking: "", signature: "" } }));
+        } else if (s.started === "tool_use") {
+          ctrl.enqueue(ev("content_block_start", { index: 0, content_block: { type: "tool_use", id: "t_cut", name: "search_filings", input: {} } }));
+          ctrl.enqueue(ev("content_block_delta", { index: 0, delta: { type: "input_json_delta", partial_json: "{\"company_ids\": [91" } }));
+        }
+      }
+      for (let i = 0; i < 5; i++) await tick();
+      if (s.ms !== null && advance) await advance(s.ms);
+      if (stopped || !s.reply) return;   // a reply that never ends waits until it is stopped
+      const r = s.reply, message = { id: `msg_test${n}`, type: "message", role: "assistant", model: r.model ?? body.model, content: r.content,
+        stop_reason: r.stop_reason ?? (r.content.some((b) => b.type === "tool_use") ? "tool_use" : "end_turn"), stop_sequence: null,
+        usage: { input_tokens: 1000, output_tokens: 200, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, ...(r.usage ?? {}) } };
+      ctrl.enqueue(enc.encode(sse(message)));
+      signal?.removeEventListener("abort", stop);
+      ctrl.close();
+    },
+  });
+  return new Response(stream, { status: 200, headers: { "content-type": "text/event-stream" } });
 }
 
 export const toolUse = (id: string, name: string, input: Record<string, unknown>): Block => ({ type: "tool_use", id, name, input });

@@ -149,7 +149,7 @@ async function save(body: Record<string, unknown>, who: { id: string; role: stri
 
   const answer = answerCopy(job.result);
   const bytes = new TextEncoder().encode(JSON.stringify(answer)).length;
-  if (bytes > LIBRARY.maxBytes) return json(413, { error: "too_large", message: `This answer is too long for the team library (${Math.ceil(bytes / 1000).toLocaleString("en-US")} KB; the most is ${LIBRARY.maxBytes / 1000} KB). Use Export answer to share it as a Word document instead.` });
+  if (bytes > LIBRARY.maxBytes) return json(413, { error: "too_large", message: `This answer is too long for the team library (${Math.ceil(bytes / 1000).toLocaleString("en-US")} KB; the most is ${LIBRARY.maxBytes / 1000} KB). Use Export to Word to share it as a Word document instead.` });
   const companies = companiesOf(answer);
   const name = cleanText(await db.profileName?.(who.id)).slice(0, 80) || "A colleague";
   const row = await db.libraryAdd!({
