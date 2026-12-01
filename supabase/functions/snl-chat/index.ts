@@ -36,6 +36,8 @@ export type Deps = {
   sleep?: (ms: number) => Promise<void>;
   /** Keeps the function call alive until the work finishes. Tests pass their own to wait for it. */
   background?: (work: Promise<unknown>) => void;
+  /** Stops a reply that runs past this call's time (setTimeout unless a test gives one on its own clock). */
+  timer?: ChatCtx["timer"];
 };
 
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void } | undefined;
@@ -107,7 +109,7 @@ async function serve(req: Request, deps: Deps, json: Json): Promise<Response> {
   const admin = deps.db ? null : adminClient(deps.env);
   const db = deps.db ?? (admin ? supabaseDb(admin, nowFn) : null);
   if (!db) return json(500, { error: "server", message: "The function can't reach its database. It must run inside Supabase." });
-  const ctx: ChatCtx = { db, env: deps.env, fetch: deps.fetch, anthropicFetch: deps.anthropicFetch, gate: deps.gate, now: nowFn, sleep: deps.sleep ?? sleep, sliceMs: sliceMs(deps.env) };
+  const ctx: ChatCtx = { db, env: deps.env, fetch: deps.fetch, anthropicFetch: deps.anthropicFetch, gate: deps.gate, now: nowFn, sleep: deps.sleep ?? sleep, sliceMs: sliceMs(deps.env), timer: deps.timer };
   const background = deps.background ?? ((work) => { if (typeof EdgeRuntime !== "undefined") EdgeRuntime.waitUntil(work); });
   const run = (work: Promise<unknown>) => background(work.catch((e) => console.error(e)));
 
@@ -158,7 +160,8 @@ async function serve(req: Request, deps: Deps, json: Json): Promise<Response> {
       return json(202, { jobId: job.id, resumed: false });
     }
     await db.updateJob(job.id, { segments: job.segments + 1 });
-    run(runJob(job.id, ctx));
+    // The heartbeat from before the claim says how long a step that died had run (chat.ts, a step that takes too long).
+    run(runJob(job.id, ctx, { heartbeatAt: job.heartbeat_at }));
     return json(202, { jobId: job.id, resumed: true });
   }
 
