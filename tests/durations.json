@@ -76,6 +76,7 @@
  "scripts/testparts.test.mjs": 1,
  "scripts/workflows.test.mjs": 1,
  "web/answerexport.test.cjs": 8,
+ "web/answerpptx.test.cjs": 20,
  "web/ask.test.cjs": 50,
  "web/bigsearch.test.cjs": 62,
  "web/cfsignon.test.cjs": 16,

@@ -197,7 +197,7 @@ const USERS={reader2:{id:"u2", display_name:"Robin Reader", role:"reader"}, corp
   ok("the question, then the answer exactly as a past answer shows it", (await t.txt("#turn-0 .ccmsg.u"))==="Which carriers file private client forms in Florida?" && (await t.txt(".ans p >> nth=0")).startsWith("Yes. Calloway uses separate homeowners forms") && same(await t.all(".ans .cite"),["[1]","[2]","[1]","[2]","[3]"]));
   const src=await p.$$eval(".srcs li",l=>l.map(x=>({t2:(x.querySelector(".t2")||{}).textContent, btn:(x.querySelector("button")||{}).textContent})));
   ok("its sources with the cited pages", same(src.map(s=>s.btn),["Open at page 3","Open at page 7","Open document"]) && src[0].t2==="Calloway Insurance Co · FL · CALL-134000001 · pages 3-4", src);
-  ok("its table, export and copy buttons, and the model", (await p.$$(".anstable tbody tr")).length===RESULT.table.rows.length && same(await t.all(".ansacts button"),["Export answer","Copy answer"]) && (await t.txt(".ccmsg.done .look")).includes(`Model: ${RESULT.model}.`));
+  ok("its table, export and copy buttons, and the model", (await p.$$(".anstable tbody tr")).length===RESULT.table.rows.length && same(await t.all(".ansacts button"),["Export to Word","Export to PowerPoint","Copy answer"]) && (await t.txt(".ccmsg.done .look")).includes(`Model: ${RESULT.model}.`));
   ok("no cost line: the library keeps no cost", !(await t.txt(".ccmsg.done .look")).includes("cost"));
   ok("a reader who didn't save it gets no Edit or Remove, and no Save (it is already shared)", !(await p.$('[data-act="lib-edit"]')) && !(await p.$('[data-act="lib-remove"]')) && !(await p.$('[data-act="lib-open-form"]')));
   await p.click("#src-0-1 button"); await p.waitForTimeout(300);

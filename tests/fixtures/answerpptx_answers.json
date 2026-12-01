@@ -1,0 +1,60 @@
+{
+  "_about": "Made-up Ask Claude answers for the PowerPoint export tests (tests/web/answerpptx.test.cjs), in the shape of a finished snl_jobs result. Every company, form, tracking number, figure and quote is invented. The test makes longer variants from these (more paragraphs, more rows, more columns).",
+  "short": {
+    "question": "Does Calloway use separate homeowners forms in Florida?",
+    "result": {
+      "answer": [
+        { "text": "**Yes.** The two companies file separate homeowners forms in Florida.", "cites": [1, 2] },
+        { "text": "- **Calloway Insurance Co:** form CAL-HO3-MM (06 25), effective 1 Jan 2026.", "cites": [1] },
+        { "text": "- **Calloway Home Co:** form CAL-HO5-PC (03 25), effective 1 Oct 2025.", "cites": [2] }
+      ],
+      "sources": [
+        { "n": 1, "documentId": 990001, "title": "Homeowners HO-3 policy form", "company": "Calloway Insurance Co", "state": "FL", "trackingNumber": "CALL-990000001", "pages": "3-4", "startPage": 3, "quote": "This form applies to dwellings insured under the middle market program." },
+        { "n": 2, "documentId": 990002, "title": "Homeowners HO-5 policy form", "company": "Calloway Home Co", "state": "FL", "trackingNumber": "CALL-990000002", "pages": "7", "startPage": 7, "quote": null }
+      ],
+      "table": null,
+      "lookups": [],
+      "caps": [],
+      "model": "claude-example-1",
+      "usage": { "inputTokens": 12000, "outputTokens": 400, "spRequests": 2 }
+    }
+  },
+  "headings": {
+    "question": "Summarise Calloway Group's recent homeowners rate filings across the Southeast.",
+    "intro": "Calloway Group filed homeowners rate changes in four Southeastern states over the last two years.",
+    "sections": [
+      { "heading": "Florida", "lead": "Calloway Insurance Co took the largest increases in Florida.", "bullets": ["**HO-3:** an overall 9.8% increase, effective 1 Jan 2026.", "**HO-5:** an overall 6.1% increase, effective 1 Oct 2025."] },
+      { "heading": "Georgia and the Carolinas, where Calloway Home Co and Calloway Coastal Co both write homeowners business through the same agents", "lead": "Smaller changes, mostly to wind deductibles.", "bullets": ["Georgia: 3.2% overall.", "South Carolina: 4.4% overall.", "North Carolina: rate held flat."] },
+      { "heading": "Tarrow Mutual Insurance Co for comparison", "lead": "Tarrow filed one statewide change in each state.", "bullets": [] }
+    ],
+    "sentence": "Calloway Coastal Co cited reinsurance costs and updated catastrophe model output in its actuarial memorandum for the filing",
+    "cites": [1]
+  },
+  "table": {
+    "title": "Homeowners rate filings by state",
+    "columns": ["Company", "State", "Effective", "Overall change", "Premium affected ($M)", "Tracking number"],
+    "row": ["Calloway Insurance Co", "FL", "1 Jan 2026", "9.8%", "123.4", "CALL-990000101"],
+    "notes": ["Overall change is the figure each filing states, not weighted by premium.", "Premium affected is as filed; n/d where the filing doesn't say."]
+  },
+  "wide": {
+    "title": "Statutory figures by company, 2021 to 2025",
+    "columns": ["Company", "Direct premiums written 2021 ($M)", "Direct premiums written 2022 ($M)", "Direct premiums written 2023 ($M)", "Direct premiums written 2024 ($M)", "Direct premiums written 2025 ($M)", "Combined ratio 2021 (%)", "Combined ratio 2022 (%)", "Combined ratio 2023 (%)", "Combined ratio 2024 (%)", "Combined ratio 2025 (%)"],
+    "rows": [
+      ["Calloway Insurance Co", "101.2", "108.9", "115.0", "119.7", "123.4", "97.1", "99.8", "103.2", "95.6", "93.7"],
+      ["Calloway Home Co", "44.0", "47.3", "51.9", "55.2", "58.8", "92.4", "94.1", "101.7", "96.3", "94.0"],
+      ["Calloway Coastal Co", "18.6", "21.2", "", "27.5", "30.1", "104.9", "108.2", "112.6", "99.4", "97.8"],
+      ["Tarrow Mutual Insurance Co", "210.5", "221.8", "230.4", "244.1", "252.9", "96.0", "97.2", "98.8", "97.5", "96.1"]
+    ],
+    "notes": ["Figures are from the statutory annual statements; blanks were not reported."]
+  },
+  "caps": [
+    "Claude stopped at the limit of 12 lookups for one question, so the answer may be incomplete.",
+    "Claude read the first 40 pages of CALL-990000003 only."
+  ],
+  "sourcesWithQuotes": [
+    { "n": 1, "documentId": 990011, "title": "Homeowners rate filing memorandum", "company": "Calloway Coastal Co", "state": "SC", "trackingNumber": "CALL-990000011", "pages": "12-14", "startPage": 12, "quote": "The indicated change reflects higher reinsurance costs and an updated catastrophe model." },
+    { "n": 2, "documentId": 990012, "title": "Wind deductible rule pages", "company": "Calloway Home Co", "state": "GA", "trackingNumber": "CALL-990000012", "pages": "2", "startPage": 2, "quote": "A 2% wind deductible applies to dwellings within 1,000 feet of the coast." },
+    { "n": 3, "documentId": null, "filingVersionId": "fv-99000013", "title": "Homeowners program manual", "company": "Tarrow Mutual Insurance Co", "state": "NC", "trackingNumber": "TARR-990000013", "pages": null, "startPage": null, "quote": null }
+  ],
+  "longQuestion": "Looking across every homeowners and dwelling fire rate, rule and form filing that Calloway Insurance Co, Calloway Home Co and Calloway Coastal Co have made in Florida, Georgia, South Carolina and North Carolina since the start of 2021, which ones changed wind or hurricane deductibles, by how much did each change the overall rate, and how do those changes compare with what Tarrow Mutual Insurance Co filed over the same period in the same states?"
+}
