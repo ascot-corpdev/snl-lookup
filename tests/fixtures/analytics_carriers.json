@@ -1,0 +1,449 @@
+{
+ "_about": "Made-up Top carriers answers for tests/web/analytics.test.cjs. Every company, code and figure is made up; shares add up to 100 and the cumulative share ends at 100.",
+ "carriersStatus": {
+  "figures": {
+   "dpe_by_state_line": null,
+   "loss_ratio_by_state_line": null,
+   "dpe_by_state": null,
+   "loss_ratio_by_state": null
+  },
+  "group": true,
+  "lines": null
+ },
+ "answer": {
+  "request": {
+   "year": 2025,
+   "years": 5,
+   "line": "Homeowners",
+   "state": "FL",
+   "by": "group",
+   "limit": 50
+  },
+  "year": 2025,
+  "fromYear": 2021,
+  "by": "group",
+  "groupMapped": true,
+  "figures": {
+   "premium": "dpe_by_state_line",
+   "ratio": "loss_ratio_by_state_line"
+  },
+  "market": [
+   {
+    "year": 2021,
+    "premium": 286000000,
+    "lossRatio": 69.283217,
+    "growth": null,
+    "companies": 7,
+    "carriers": 5
+   },
+   {
+    "year": 2022,
+    "premium": 307000000,
+    "lossRatio": 70.390879,
+    "growth": 7.342657,
+    "companies": 7,
+    "carriers": 5
+   },
+   {
+    "year": 2023,
+    "premium": 334000000,
+    "lossRatio": 71.679641,
+    "growth": 8.794788,
+    "companies": 7,
+    "carriers": 5
+   },
+   {
+    "year": 2024,
+    "premium": 363000000,
+    "lossRatio": 71.311295,
+    "growth": 8.682635,
+    "companies": 7,
+    "carriers": 5
+   },
+   {
+    "year": 2025,
+    "premium": 421000000,
+    "lossRatio": 70.199501,
+    "growth": 15.977961,
+    "companies": 10,
+    "carriers": 6
+   }
+  ],
+  "carriers": [
+   {
+    "rank": 1,
+    "kind": "company",
+    "code": "92001",
+    "name": "Tarrow Mutual Insurance Co",
+    "premium": 200000000,
+    "lossRatio": 70,
+    "share": 47.505938,
+    "shareChange": -13.100123,
+    "cumShare": 47.505938,
+    "growth": -9.090909,
+    "history": [
+     {
+      "year": 2021,
+      "premium": 180000000,
+      "lossRatio": 68,
+      "share": 62.937063,
+      "growth": null
+     },
+     {
+      "year": 2022,
+      "premium": 190000000,
+      "lossRatio": 72,
+      "share": 61.889251,
+      "growth": 5.555556
+     },
+     {
+      "year": 2023,
+      "premium": 205000000,
+      "lossRatio": 75,
+      "share": 61.377246,
+      "growth": 7.894737
+     },
+     {
+      "year": 2024,
+      "premium": 220000000,
+      "lossRatio": 72,
+      "share": 60.606061,
+      "growth": 7.317073
+     },
+     {
+      "year": 2025,
+      "premium": 200000000,
+      "lossRatio": 70,
+      "share": 47.505938,
+      "growth": -9.090909
+     }
+    ],
+    "companies": 1
+   },
+   {
+    "rank": 2,
+    "kind": "group",
+    "code": "9100",
+    "name": "Calloway Group",
+    "premium": 160000000,
+    "lossRatio": 65.625,
+    "share": 38.004751,
+    "shareChange": 4.9469,
+    "cumShare": 85.510689,
+    "growth": 33.333333,
+    "history": [
+     {
+      "year": 2021,
+      "premium": 90000000,
+      "lossRatio": 70,
+      "share": 31.468531,
+      "growth": null
+     },
+     {
+      "year": 2022,
+      "premium": 100000000,
+      "lossRatio": 66,
+      "share": 32.57329,
+      "growth": 11.111111
+     },
+     {
+      "year": 2023,
+      "premium": 110000000,
+      "lossRatio": 64,
+      "share": 32.934132,
+      "growth": 10
+     },
+     {
+      "year": 2024,
+      "premium": 120000000,
+      "lossRatio": 68.333333,
+      "share": 33.057851,
+      "growth": 9.090909
+     },
+     {
+      "year": 2025,
+      "premium": 160000000,
+      "lossRatio": 65.625,
+      "share": 38.004751,
+      "growth": 33.333333
+     }
+    ],
+    "companies": 3,
+    "members": [
+     {
+      "code": "91001",
+      "name": "Calloway Insurance Co",
+      "premium": 100000000,
+      "lossRatio": 60,
+      "share": 23.752969
+     },
+     {
+      "code": "91002",
+      "name": "Calloway Home Co",
+      "premium": 50000000,
+      "lossRatio": 80,
+      "share": 11.876485
+     },
+     {
+      "code": "91003",
+      "name": "Calloway Coastal Co",
+      "premium": 10000000,
+      "lossRatio": 50,
+      "share": 2.375297
+     }
+    ],
+    "membersMore": 0
+   },
+   {
+    "rank": 3,
+    "kind": "company",
+    "code": "93001",
+    "name": "Nonesuch Casualty Co",
+    "premium": 40000000,
+    "lossRatio": 90,
+    "share": 9.501188,
+    "shareChange": 3.991546,
+    "cumShare": 95.011877,
+    "growth": 100,
+    "history": [
+     {
+      "year": 2021,
+      "premium": 10000000,
+      "lossRatio": 95,
+      "share": 3.496503,
+      "growth": null
+     },
+     {
+      "year": 2022,
+      "premium": 12000000,
+      "lossRatio": 90,
+      "share": 3.908795,
+      "growth": 20
+     },
+     {
+      "year": 2023,
+      "premium": 15000000,
+      "lossRatio": 88,
+      "share": 4.491018,
+      "growth": 25
+     },
+     {
+      "year": 2024,
+      "premium": 20000000,
+      "lossRatio": 85,
+      "share": 5.509642,
+      "growth": 33.333333
+     },
+     {
+      "year": 2025,
+      "premium": 40000000,
+      "lossRatio": 90,
+      "share": 9.501188,
+      "growth": 100
+     }
+    ],
+    "companies": 1
+   },
+   {
+    "rank": 4,
+    "kind": "company",
+    "code": "96001",
+    "name": "Nonesuch Indemnity Co",
+    "premium": 20000000,
+    "lossRatio": null,
+    "share": 4.750594,
+    "shareChange": null,
+    "cumShare": 99.762471,
+    "growth": null,
+    "history": [
+     {
+      "year": 2021,
+      "premium": null,
+      "lossRatio": null,
+      "share": null,
+      "growth": null
+     },
+     {
+      "year": 2022,
+      "premium": null,
+      "lossRatio": null,
+      "share": null,
+      "growth": null
+     },
+     {
+      "year": 2023,
+      "premium": null,
+      "lossRatio": null,
+      "share": null,
+      "growth": null
+     },
+     {
+      "year": 2024,
+      "premium": null,
+      "lossRatio": null,
+      "share": null,
+      "growth": null
+     },
+     {
+      "year": 2025,
+      "premium": 20000000,
+      "lossRatio": null,
+      "share": 4.750594,
+      "growth": null
+     }
+    ],
+    "companies": 1
+   },
+   {
+    "rank": 5,
+    "kind": "company",
+    "code": "94001",
+    "name": "Nonesuch Specialty Co",
+    "premium": 0,
+    "lossRatio": null,
+    "share": 0,
+    "shareChange": -0.550964,
+    "cumShare": 99.762471,
+    "growth": -100,
+    "history": [
+     {
+      "year": 2021,
+      "premium": 5000000,
+      "lossRatio": 55,
+      "share": 1.748252,
+      "growth": null
+     },
+     {
+      "year": 2022,
+      "premium": 4000000,
+      "lossRatio": 50,
+      "share": 1.302932,
+      "growth": -20
+     },
+     {
+      "year": 2023,
+      "premium": 3000000,
+      "lossRatio": 52,
+      "share": 0.898204,
+      "growth": -25
+     },
+     {
+      "year": 2024,
+      "premium": 2000000,
+      "lossRatio": 48,
+      "share": 0.550964,
+      "growth": -33.333333
+     },
+     {
+      "year": 2025,
+      "premium": 0,
+      "lossRatio": null,
+      "share": 0,
+      "growth": -100
+     }
+    ],
+    "companies": 1
+   },
+   {
+    "rank": 6,
+    "kind": "company",
+    "code": "95001",
+    "name": "Nonesuch Mutual Co",
+    "premium": 1000000,
+    "lossRatio": 50,
+    "share": 0.23753,
+    "shareChange": -0.037952,
+    "cumShare": 100.000001,
+    "growth": 0,
+    "history": [
+     {
+      "year": 2021,
+      "premium": 1000000,
+      "lossRatio": 50,
+      "share": 0.34965,
+      "growth": null
+     },
+     {
+      "year": 2022,
+      "premium": 1000000,
+      "lossRatio": 50,
+      "share": 0.325733,
+      "growth": 0
+     },
+     {
+      "year": 2023,
+      "premium": 1000000,
+      "lossRatio": 50,
+      "share": 0.299401,
+      "growth": 0
+     },
+     {
+      "year": 2024,
+      "premium": 1000000,
+      "lossRatio": 50,
+      "share": 0.275482,
+      "growth": 0
+     },
+     {
+      "year": 2025,
+      "premium": 1000000,
+      "lossRatio": 50,
+      "share": 0.23753,
+      "growth": 0
+     }
+    ],
+    "companies": 1
+   }
+  ],
+  "total": 6,
+  "limit": 50,
+  "cut": false,
+  "top5Share": 99.762471,
+  "top10Share": 100.000001,
+  "standalone": {
+   "count": 5,
+   "notListed": 2,
+   "twoGroups": 0
+  },
+  "odd": [
+   {
+    "year": 2021,
+    "premium": 0,
+    "ratio": 0
+   },
+   {
+    "year": 2022,
+    "premium": 0,
+    "ratio": 0
+   },
+   {
+    "year": 2023,
+    "premium": 0,
+    "ratio": 0
+   },
+   {
+    "year": 2024,
+    "premium": 0,
+    "ratio": 0
+   },
+   {
+    "year": 2025,
+    "premium": 1,
+    "ratio": 0
+   }
+  ],
+  "low": 1,
+  "noRatio": 1,
+  "notes": [
+   "Read from direct premiums earned by state and line and direct loss ratio by state and line (dpe_by_state_line, loss_ratio_by_state_line), for Homeowners in FL.",
+   "1 company had zero or negative direct premiums earned in 2025: it is in the market total as reported, and its loss ratio is n/d.",
+   "1 company was left out of 2025: S&P's rows give it two premium figures for the same state and line.",
+   "Groups are as the company look-up has them now, for every year shown."
+  ],
+  "source": "S&P Global Market Intelligence, SNL Insurance Regulatory Data (Snowflake)",
+  "fetchedAt": "2026-11-13T11:30:00.000Z",
+  "fromStore": false,
+  "saved": true,
+  "refreshAfter": "2026-11-13T12:30:00.000Z"
+ }
+}

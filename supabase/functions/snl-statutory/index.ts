@@ -28,6 +28,12 @@
 //            plus handle (nothing is kept here between calls); 410 gone when Snowflake no longer knows the handle
 //   screen-cancel {handle}                     (Corp Dev only) -> {cancelled: true}: stops a running screen
 //   screen-lines {year?}                       (Corp Dev only) -> {year, lines, cut}: S&P's line names for that year
+//   carriers {year?, years?, line?, state?, by?, limit?, refresh?}   (any login; _shared/carriers.ts)
+//                                              -> {market, carriers, total, cut, top5Share, top10Share, notes, fetchedAt, ...}
+//            Top carriers for the Analytics view: one statement across every company, run like a screen (running and
+//            handle while it isn't finished); the finished answer is saved and reused, refreshed at most once an hour
+//   carriers-cancel {handle}                   (any login) -> {cancelled: true}
+//   carriers-lines {year?}                     (any login) -> {year, lines, cut}: the Screener's list of S&P's line names
 
 import { adminClient, type Env, type Json, readBody, shortHash, sleep, type WhoIs, whoIs, withCors } from "../_shared/http.ts";
 import { type Db, supabaseDb } from "../_shared/db.ts";
@@ -35,6 +41,7 @@ import { credsReady, Snowflake, SNOWFLAKE_NOT_CONFIGURED, snowflakeCreds, Snowfl
 import { discoverColumns, discoverSchemas, discoverViews, fieldStatus, getMapping, isViewName, loadedProblem, NOT_MAPPED, parseStatQuery, savedOrFreshStatutory, storedName } from "../_shared/statutory.ts";
 import { companiesMapped, companiesProblem, MAX_CODE_IDS, naicCodesFor } from "../_shared/statutory.ts";
 import { parseScreen, runScreen, SCREEN_BAD_HANDLE, SCREEN_GONE, SCREEN_HANDLE, SCREEN_ONLY_CORPDEV, SCREEN_TIMEOUT, ScreenError, screenLines, screenStatus } from "../_shared/screen.ts";
+import { carriersStatus, serveCarriers } from "../_shared/carriers.ts";
 
 export type Deps = { env: Env; fetch: typeof fetch; now?: () => number; whoIs?: WhoIs; db?: Db; sleep?: (ms: number) => Promise<void> };
 
@@ -70,7 +77,7 @@ async function serve(req: Request, deps: Deps, json: Json): Promise<Response> {
     switch (body.action) {
       case "status":
         return json(200, { configured, mapped, message: !configured ? SNOWFLAKE_NOT_CONFIGURED : !mapped ? NOT_MAPPED : null, fields, loadedProblem: loadedProblem(mapping.loaded),
-          companies: { mapped: companiesMapped(mapping), problem: companiesProblem(mapping.companies) }, screen: screenStatus(mapping) });
+          companies: { mapped: companiesMapped(mapping), problem: companiesProblem(mapping.companies) }, screen: screenStatus(mapping), carriers: carriersStatus(mapping) });
 
       case "query": {
         const parsed = parseStatQuery(body, new Date(now).getUTCFullYear());
@@ -135,6 +142,14 @@ async function serve(req: Request, deps: Deps, json: Json): Promise<Response> {
           if (e instanceof SnowflakeError && e.code === "gone") return json(410, { error: "gone", message: SCREEN_GONE });
           throw e;
         }
+      }
+
+      case "carriers":
+      case "carriers-cancel":
+      case "carriers-lines": {
+        // any signed-in login (checked above): Top carriers shows public statutory figures only
+        const out = await serveCarriers(body, { sf, db, database: creds.database, schema: creds.schema, mapping, now: nowFn });
+        return json(out.status, out.body);
       }
 
       default:

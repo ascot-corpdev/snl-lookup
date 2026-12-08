@@ -23,11 +23,11 @@ const ID = "dpw_by_state_line";
 {
   const f = STAT_FIELDS.find((x) => x.id === ID);
   ok("the figure is there: direct premiums written by state and line, in dollars, by state and line", same(f, { id: ID, label: "Direct premiums written by state and line", unit: "usd", by: "state_line" }), f);
-  ok("it comes last, so the figures before it keep their order", STAT_FIELDS[STAT_FIELDS.length - 1].id === ID);
-  ok("it is asked for only by the map", same(MAP_ONLY_FIELDS, [ID]));
+  ok("it comes after the figures before it, which keep their order (only Top carriers' two figures follow it)", STAT_FIELDS[STAT_FIELDS.length - 3].id === ID);
+  ok("it is asked for only by the map (beside Top carriers' two figures, asked for only by that view)", same(MAP_ONLY_FIELDS, [ID, "dpe_by_state_line", "loss_ratio_by_state_line"]));
   ok("a query that names no fields doesn't get it", !DEFAULT_STAT_FIELDS.includes(ID as never));
-  ok("a profile doesn't ask for it, and asks for every other figure", !P.PROFILE_FIELDS.includes(ID as never) && P.PROFILE_FIELDS.length === STAT_FIELDS.length - 1 && STAT_FIELDS.every((x) => x.id === ID || P.PROFILE_FIELDS.includes(x.id)));
-  ok("Claude isn't offered it: not in the tool's list of ids, and refused when written", !CLAUDE_STAT_IDS.includes(ID) && CLAUDE_STAT_IDS.length === STAT_FIELDS.length - 1 && same(statFieldsFrom([ID, "surplus"]), { fields: ["surplus"], bad: [ID] }));
+  ok("a profile doesn't ask for it, and asks for every other figure but the map-only ones", !P.PROFILE_FIELDS.includes(ID as never) && P.PROFILE_FIELDS.length === STAT_FIELDS.length - MAP_ONLY_FIELDS.length && STAT_FIELDS.every((x) => MAP_ONLY_FIELDS.includes(x.id) || P.PROFILE_FIELDS.includes(x.id)));
+  ok("Claude isn't offered it: not in the tool's list of ids, and refused when written", !CLAUDE_STAT_IDS.includes(ID) && CLAUDE_STAT_IDS.length === STAT_FIELDS.length - MAP_ONLY_FIELDS.length && same(statFieldsFrom([ID, "surplus"]), { fields: ["surplus"], bad: [ID] }));
   const tool = JSON.stringify(TOOLS.find((t: any) => t.name === "query_statutory") ?? TOOLS);
   ok("the statutory tool's description doesn't name it", !tool.includes(ID) && tool.includes("dpw_by_state"), tool.slice(0, 200));
   const st = fieldStatus({ fields: {} }).find((x) => x.id === ID)!;

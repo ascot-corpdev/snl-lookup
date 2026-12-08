@@ -72,6 +72,11 @@ export const STAT_FIELDS = [
   // line. App-level name only: "not mapped" until the owner maps it. Asked for only by that map, one year at a time
   // (MAP_ONLY_FIELDS), never by default, by a profile or by Claude.
   { id: "dpw_by_state_line", label: "Direct premiums written by state and line", unit: "usd", by: "state_line" },
+  // Added for the Analytics view's Top carriers: direct premiums earned and the direct loss ratio, by state and line
+  // together, one row for each state and line. App-level names only, as above. Asked for only by Top carriers, which
+  // reads them for every company in one statement (MAP_ONLY_FIELDS), never by default, by a profile or by Claude.
+  { id: "dpe_by_state_line", label: "Direct premiums earned by state and line", unit: "usd", by: "state_line" },
+  { id: "loss_ratio_by_state_line", label: "Direct loss ratio by state and line", unit: "pct", by: "state_line" },
 ] as const;
 export type StatFieldId = typeof STAT_FIELDS[number]["id"];
 export const MAPPING_ID = "statutory_mapping";
@@ -79,8 +84,9 @@ export const MAPPING_ID = "statutory_mapping";
     added for company profiles are there when asked for by name. */
 export const DEFAULT_STAT_FIELDS: StatFieldId[] = ["dpw_by_line", "npw_by_line", "dpw_by_state", "surplus", "loss_ratio", "loss_lae_ratio", "expense_ratio", "combined_ratio"];
 /** Figures asked for by name by one view only (the Combination view's state map), never by a profile or by Claude:
-    by state and line together they can run to many thousands of rows, so the map asks for one year at a time. */
-export const MAP_ONLY_FIELDS: StatFieldId[] = ["dpw_by_state_line"];
+    by state and line together they can run to many thousands of rows, so the map asks for one year at a time.
+    The Analytics view's Top carriers figures are kept out the same way: only its own statement reads them. */
+export const MAP_ONLY_FIELDS: StatFieldId[] = ["dpw_by_state_line", "dpe_by_state_line", "loss_ratio_by_state_line"];
 
 /** How one app field maps to Snowflake. Column names are whatever Discover shows for the account.
     scale multiplies the stored value: 1000 when the view holds thousands of dollars, 100 when a ratio is held
@@ -613,6 +619,125 @@ export function buildLinesSql(database: string, schema: string, mapping: Mapping
   if (!ident(database) || !ident(schema) || screenFigureProblem("dpw_by_line", m)) return null;
   const s = figureSelect(database, schema, { ...m!, item: undefined, tag: undefined }, "company", null, year, year, { years: [year], name: "none" });
   return s && { statement: `SELECT DISTINCT LINE FROM (${s.statement}) AS L WHERE LINE IS NOT NULL ORDER BY 1 LIMIT 1000`, bindings: s.bindings };
+}
+
+// ---------- Top carriers (the Analytics view): one statement across every company, beside the Screener's ----------
+// Direct premiums earned and the direct loss ratio, for one line (or all lines) in one state (or all states), for each
+// year in a range, added up to NAIC groups (or by company), ranked for the latest year. Read with the Screener's own
+// helpers (figureSelect in company mode with no code condition, distinct rows before any sum, the odd-row counts).
+
+/** A checked Top carriers request (parseCarriers in carriers.ts). line and state null mean all of them. */
+export type CarriersRequest = { year: number; years: number; line: string | null; state: string | null; by: "group" | "company"; limit: number };
+export type CarriersPremium = "dpe_by_state_line" | "dpe_by_state";
+export type CarriersRatio = "loss_ratio_by_state_line" | "loss_ratio_by_state";
+export type CarriersSql = { statement: string; bindings: Binding[]; premium: CarriersPremium; ratio: CarriersRatio; group: boolean; fromYear: number;
+  /** How many carriers the statement ranks: the limit, and never fewer than CARRIERS_TOP_MIN (for the top 10's share). */
+  top: number; pScale: number; rScale: number;
+  /** The statement's result columns, in order: a result read by handle must have exactly these. */
+  resultColumns: string[] };
+/** The most member companies a group row carries; the rest are counted. */
+export const CARRIERS_MEMBERS = 50;
+/** The statement always ranks at least this many carriers, so the top 5's and top 10's shares are known. */
+export const CARRIERS_TOP_MIN = 10;
+export const CARRIERS_COLUMNS = ["T", "KIND", "KCODE", "CODE", "NAME", "YR", "DPE", "W", "B", "N", "ODD_P", "ODD_R", "LOW", "NOLR", "SOLO", "UNLISTED", "TWOG", "CARRIERS"];
+export const CARRIERS_NO_GROUP = "Top carriers can't be added up by NAIC group: the company look-up with its NAIC group code column isn't mapped. Choose by company, or a Corp Dev login can add the look-up in Field set-up on the Statutory view.";
+
+/** The two figures Top carriers reads: by state and line with a line chosen; with none, the by-state totals the mapping
+    already has, so a "total" line is never counted twice. */
+export function carriersFigures(line: string | null): { premium: CarriersPremium; ratio: CarriersRatio } {
+  return line ? { premium: "dpe_by_state_line", ratio: "loss_ratio_by_state_line" } : { premium: "dpe_by_state", ratio: "loss_ratio_by_state" };
+}
+/** Whether one of those figures can be read for every company: null when it can. */
+export function carriersFigureProblem(id: StatFieldId, m: FieldMap | undefined): ScreenRefusal | null {
+  const label = labelOf(id);
+  if (!m || mapProblem(id, m) !== null) return { code: "not_mapped", figure: id, problem: `${label} isn't mapped to S&P's data yet, so Top carriers can't use it. A Corp Dev login can map ${id} in Field set-up on the Statutory view.` };
+  if (m.entity.company === undefined) return { code: "not_mapped", figure: id, problem: `${label} is mapped for group look-ups only (it has no company column), so Top carriers, which adds up companies, can't use it. Check its mapping in Field set-up.` };
+  if (m.item !== undefined) return { code: "fans_out", figure: id, problem: `${label} can't be used by Top carriers: its mapping names an item column, so it gives several rows for each company, state and line. Check its mapping in Field set-up.` };
+  if ((m.scale ?? 1) < 0) return { code: "not_mapped", figure: id, problem: `${label} can't be used by Top carriers: its scale is below zero. Check its mapping in Field set-up.` };
+  return null;
+}
+
+/** UNCONFIRMED until it runs on live Snowflake (built from the Screener's statement, which has run there): turns the
+    saved mapping and a checked request into ONE read-only statement.
+    - P_ROWS and R_ROWS: premiums earned and the loss ratio, each read by figureSelect from its own mapping in company
+      mode, with the chosen line and state and exactly the years needed in the read's own WHERE, and "code IS NOT NULL".
+    - P_S, R_S: the state with each mapping's stateStrip taken off, so the two figures' rows meet on the same state.
+    - P_K, R_K: one row per company, year, line and state: identical rows count once, N counts the different figures.
+    - C: per company and year: premiums earned added up, and the two parts of the weighted loss ratio (the ratio times
+      premiums earned, and premiums earned, over the rows that have both). PN, RN: the most different figures one
+      company's rows give for one state and line (premium, ratio).
+    - G: the company look-up's NAIC group for each company (group mode only), as the Screener reads it.
+    - CK: the companies counted in a year: their premium rows agree (PN <= 1) and they have premiums earned. Their
+      loss ratio counts (W, B) only with premiums earned above zero, a ratio and ratio rows that agree. The carrier is
+      the NAIC group, or the company itself when the look-up lists no single group for it (or by company).
+    - M, ODD, KY, KN: the market and each carrier by year; RANKED: the largest carriers in the latest year; MEM: a group's
+      member companies in the latest year, largest first.
+    The answer is one result: market rows ('M', one a year), carrier rows ('K', each ranked carrier in each year) and
+    member rows ('E'), told apart by the T column. Every request value is a binding; names come only from the checked
+    mapping. UNCONFIRMED also: UNION ALL with NULL in the first branch's columns, COALESCE of a group code and a
+    company code that may be different types, and that a wide request (no line, no state) finishes in five minutes. */
+export function buildCarriersSql(database: string, schema: string, mapping: Mapping, r: CarriersRequest): CarriersSql | ScreenRefusal {
+  if (!ident(database) || !ident(schema)) return { code: "sql", problem: "SNOWFLAKE_DATABASE or SNOWFLAKE_SCHEMA isn't a valid name. Check those two secrets on Supabase." };
+  const { premium, ratio } = carriersFigures(r.line);
+  const pm = mapping.fields[premium], rm = mapping.fields[ratio];
+  for (const [id, m] of [[premium, pm], [ratio, rm]] as const) { const p = carriersFigureProblem(id, m); if (p) return p; }
+  if ((pm!.line === undefined) !== (rm!.line === undefined)) {
+    return { code: "not_mapped", figure: ratio, problem: `${labelOf(premium)} and ${labelOf(ratio)} must both name a line column, or neither, so their rows meet state by state. Check their mappings in Field set-up.` };
+  }
+  const lookup = mapping.companies !== undefined && companiesMapped(mapping) && mapping.companies.groupCode !== undefined ? mapping.companies : null;
+  if (r.by === "group" && !lookup) return { code: "group", problem: CARRIERS_NO_GROUP };
+  const group = r.by === "group";
+  const fromYear = r.year - r.years + 1, years = Array.from({ length: r.years }, (_, i) => fromYear + i);
+  const top = Math.max(r.limit, CARRIERS_TOP_MIN);
+
+  const bindings: Binding[] = [];
+  const fixed = (n: number) => { bindings.push({ type: "FIXED", value: String(n) }); return "?"; };
+  const text = (s: string) => { bindings.push({ type: "TEXT", value: s }); return "?"; };
+  const ctes: string[] = [];
+  const add = (name: string, s: { statement: string; bindings: Binding[] }) => { ctes.push(`${name} AS (${s.statement})`); bindings.push(...s.bindings); };
+  const read = (m: FieldMap, name: "plain" | "none") => figureSelect(database, schema, { ...m, item: undefined, tag: undefined }, "company", null, fromYear, r.year,
+    { years, states: r.state ? [r.state] : [], lines: r.line ? [r.line] : [], name });
+
+  const pRows = read(pm!, "plain"), rRows = read(rm!, "none");
+  if (!pRows || !rRows) return { code: "sql", problem: "Top carriers couldn't be turned into a statement. Check the mappings of its two figures." };
+  add("P_ROWS", pRows);
+  add("R_ROWS", rRows);
+  const strip = (m: FieldMap) => (m.stateStrip ? `CASE WHEN STARTSWITH(STATE, ${text(m.stateStrip)}) THEN SUBSTR(STATE, ${fixed(m.stateStrip.length + 1)}) ELSE STATE END` : "STATE");
+  ctes.push(`P_S AS (SELECT CODE, NAME, YR, LINE, ${strip(pm!)} AS ST, VAL FROM P_ROWS)`);
+  ctes.push(`R_S AS (SELECT CODE, YR, LINE, ${strip(rm!)} AS ST, VAL FROM R_ROWS)`);
+  ctes.push("P_K AS (SELECT CODE, YR, LINE, ST, MAX(NAME) AS NAME, MAX(VAL) AS VAL, COUNT(DISTINCT VAL) AS N FROM P_S GROUP BY CODE, YR, LINE, ST)");
+  ctes.push("R_K AS (SELECT CODE, YR, LINE, ST, MAX(VAL) AS VAL, COUNT(DISTINCT VAL) AS N FROM R_S GROUP BY CODE, YR, LINE, ST)");
+  ctes.push("C AS (SELECT P.CODE AS CODE, P.YR AS YR, MAX(P.NAME) AS NAME, SUM(P.VAL) AS DPE, MAX(P.N) AS PN, MAX(R.N) AS RN, "
+    + "SUM(CASE WHEN R.N = 1 AND P.VAL IS NOT NULL THEN R.VAL * P.VAL END) AS LRW, SUM(CASE WHEN R.N = 1 AND P.VAL IS NOT NULL THEN P.VAL END) AS LRB "
+    + "FROM P_K AS P LEFT JOIN R_K AS R ON R.CODE = P.CODE AND R.YR = P.YR AND COALESCE(R.LINE, '') = COALESCE(P.LINE, '') AND COALESCE(R.ST, '') = COALESCE(P.ST, '') GROUP BY P.CODE, P.YR)");
+  if (group) {
+    const g = companySelect(database, schema, lookup!, null, "C");
+    if (!g) return { code: "sql", problem: "The company look-up couldn't be turned into a statement. Check it in Field set-up." };
+    add("G_ROWS", g);
+    ctes.push("G AS (SELECT CODE, MAX(NAME) AS NAME, CASE WHEN COUNT(DISTINCT GROUP_CODE) = 1 THEN MAX(GROUP_CODE) END AS GROUP_CODE, CASE WHEN COUNT(DISTINCT GROUP_CODE) = 1 THEN MAX(GROUP_NAME) END AS GROUP_NAME, COUNT(DISTINCT GROUP_CODE) AS NG FROM G_ROWS GROUP BY CODE)");
+  }
+  const counts = "COALESCE(C.RN, 0) <= 1 AND C.DPE > 0 AND C.LRB > 0";
+  const carrier = group
+    ? "CASE WHEN G.GROUP_CODE IS NULL THEN 'C' ELSE 'G' END AS KIND, COALESCE(G.GROUP_CODE, C.CODE) AS KCODE, CASE WHEN G.GROUP_CODE IS NULL THEN COALESCE(C.NAME, G.NAME) ELSE G.GROUP_NAME END AS KNAME, CASE WHEN G.CODE IS NULL THEN 1 ELSE 0 END AS UNLISTED, CASE WHEN G.NG > 1 THEN 1 ELSE 0 END AS TWOG"
+    : "'C' AS KIND, C.CODE AS KCODE, C.NAME AS KNAME, 0 AS UNLISTED, 0 AS TWOG";
+  ctes.push(`CK AS (SELECT C.CODE AS CODE, C.YR AS YR, ${group ? "COALESCE(C.NAME, G.NAME)" : "C.NAME"} AS NAME, C.DPE AS DPE, CASE WHEN ${counts} THEN C.LRW END AS W, CASE WHEN ${counts} THEN C.LRB END AS B, `
+    + `CASE WHEN C.RN > 1 THEN 1 ELSE 0 END AS ODDR, ${carrier} FROM C${group ? " LEFT JOIN G ON G.CODE = C.CODE" : ""} WHERE C.PN <= 1 AND C.DPE IS NOT NULL)`);
+  ctes.push("M AS (SELECT YR, SUM(DPE) AS DPE, SUM(W) AS W, SUM(B) AS B, COUNT(*) AS N, SUM(CASE WHEN DPE <= 0 THEN 1 ELSE 0 END) AS LOW, "
+    + "SUM(CASE WHEN DPE > 0 AND W IS NULL AND ODDR = 0 THEN 1 ELSE 0 END) AS NOLR, SUM(ODDR) AS ODD_R, SUM(CASE WHEN KIND = 'C' THEN 1 ELSE 0 END) AS SOLO, SUM(UNLISTED) AS UNLISTED, SUM(TWOG) AS TWOG FROM CK GROUP BY YR)");
+  ctes.push("ODD AS (SELECT YR, SUM(CASE WHEN PN > 1 THEN 1 ELSE 0 END) AS ODD_P FROM C GROUP BY YR)");
+  ctes.push("KY AS (SELECT KIND, KCODE, YR, MAX(KNAME) AS NAME, SUM(DPE) AS DPE, SUM(W) AS W, SUM(B) AS B, COUNT(*) AS N FROM CK GROUP BY KIND, KCODE, YR)");
+  ctes.push("KN AS (SELECT YR, COUNT(*) AS CARRIERS FROM KY GROUP BY YR)");
+  ctes.push(`RANKED AS (SELECT KIND, KCODE FROM KY WHERE YR = ${fixed(r.year)} ORDER BY DPE DESC, KIND, KCODE LIMIT ${fixed(top)})`);
+  if (group) ctes.push(`MEM AS (SELECT CK.KCODE AS KCODE, CK.CODE AS CODE, CK.NAME AS NAME, CK.DPE AS DPE, CK.W AS W, CK.B AS B, ROW_NUMBER() OVER (PARTITION BY CK.KCODE ORDER BY CK.DPE DESC, CK.CODE) AS RK `
+    + `FROM CK JOIN RANKED ON RANKED.KIND = CK.KIND AND RANKED.KCODE = CK.KCODE WHERE CK.YR = ${fixed(r.year)} AND CK.KIND = 'G')`);
+  const none = (n: number) => Array(n).fill("NULL").join(", ");
+  const parts = [
+    "SELECT 'M' AS T, NULL AS KIND, NULL AS KCODE, NULL AS CODE, NULL AS NAME, O.YR AS YR, M.DPE AS DPE, M.W AS W, M.B AS B, M.N AS N, O.ODD_P AS ODD_P, M.ODD_R AS ODD_R, M.LOW AS LOW, M.NOLR AS NOLR, M.SOLO AS SOLO, M.UNLISTED AS UNLISTED, M.TWOG AS TWOG, KN.CARRIERS AS CARRIERS FROM ODD AS O LEFT JOIN M ON M.YR = O.YR LEFT JOIN KN ON KN.YR = O.YR",
+    `SELECT 'K', KY.KIND, KY.KCODE, NULL, KY.NAME, KY.YR, KY.DPE, KY.W, KY.B, KY.N, ${none(8)} FROM KY JOIN RANKED ON RANKED.KIND = KY.KIND AND RANKED.KCODE = KY.KCODE`,
+  ];
+  if (group) parts.push(`SELECT 'E', 'G', MEM.KCODE, MEM.CODE, MEM.NAME, NULL, MEM.DPE, MEM.W, MEM.B, MEM.RK, ${none(8)} FROM MEM WHERE MEM.RK <= ${fixed(CARRIERS_MEMBERS)}`);
+  const statement = `WITH ${ctes.join(", ")} ${parts.join(" UNION ALL ")}`;
+  return { statement, bindings, premium, ratio, group, fromYear, top, pScale: pm!.scale ?? 1, rScale: rm!.scale ?? 1, resultColumns: [...CARRIERS_COLUMNS] };
 }
 
 // ---------- the company look-up: NAIC codes for S&P institution ids ----------

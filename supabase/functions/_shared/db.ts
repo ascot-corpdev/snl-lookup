@@ -141,6 +141,9 @@ export interface Db {
   // ---------- the Live check (_shared/diagnose.ts); optional, so a stand-in without them still works ----------
   /** The latest saved results of one kind, newest first. */
   recentStore?(kind: StoreKind, limit: number): Promise<StoreRow[]>;
+  /** Top carriers (_shared/carriers.ts): removes the saved results whose id starts with prefix, all but the keep newest.
+      Returns how many were removed. Optional, so a stand-in without it still works (nothing is removed). */
+  pruneStore?(prefix: string, keep: number): Promise<number>;
   /** The ids and group of every company in the company list (never the names), up to limit. */
   entityFields?(limit: number): Promise<EntityFields[]>;
   // ---------- the watchlist (migration 0003) ----------
@@ -550,6 +553,14 @@ export function supabaseDb(sb: SupabaseClient, now: () => number = Date.now): Db
       const { data, error } = await sb.from("snl_store").select("id,kind,label,doc,fetched_at").eq("kind", kind).order("fetched_at", { ascending: false }).limit(limit);
       if (error) throw new Error(`Couldn't read the saved results: ${error.message}`);
       return (data ?? []) as StoreRow[];
+    },
+    async pruneStore(prefix, keep) {
+      // the ids beyond the newest keep (prefix has no % or _, so LIKE matches it as written)
+      const { data, error } = await sb.from("snl_store").select("id").like("id", `${prefix}%`).order("fetched_at", { ascending: false }).range(keep, keep + 199);
+      if (error || !data?.length) return 0;
+      const ids = (data as { id: string }[]).map((r) => r.id);
+      const { error: e2 } = await sb.from("snl_store").delete().in("id", ids);
+      return e2 ? 0 : ids.length;
     },
     async entityFields(limit) {
       // Only the ids and the group, a thousand rows at a time (the most PostgREST returns in one answer).

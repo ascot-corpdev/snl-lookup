@@ -67,7 +67,7 @@ const J200=o=>({status:200, body:o});
 
   // ===== the tab, the form and a first screen =====
   let t=await open(); let p=t.p;
-  ok("Corp Dev sees a Screener tab, after Combination", same(await p.$$eval("nav.tabs a:not([hidden])",as=>as.map(a=>a.dataset.view)),["filings","snapshot","compare","market","earnings","statutory","combination","screener","profile"]) && (await p.getAttribute('nav.tabs a[data-view="screener"]',"aria-current"))==="page");
+  ok("Corp Dev sees a Screener tab, after Combination", same(await p.$$eval("nav.tabs a:not([hidden])",as=>as.map(a=>a.dataset.view)),["filings","snapshot","compare","market","earnings","statutory","analytics","combination","screener","profile"]) && (await p.getAttribute('nav.tabs a[data-view="screener"]',"aria-current"))==="page");
   ok("the title says what it is for", (await t.txt("#view .action-title"))==="Screener: find companies that fit a description");
   await t.until(async()=>(await p.$$('[data-sc-pick="lines"]')).length===3);
   ok("S&P's line names for last year are asked for once, with one call", same(t.calls.filter(c=>c.body.action==="screen-lines").map(c=>c.body), [{action:"screen-lines", year:2025}]));
