@@ -84,6 +84,11 @@ export function memoryDb(clock: Clock) {
     },
     // the Live check's two reads: the latest saved results of a kind, and the company list without names
     async recentStore(kind, limit) { return [...store.values()].filter((r) => r.kind === kind).sort((a, b) => b.fetched_at.localeCompare(a.fetched_at)).slice(0, limit).map((r) => structuredClone(r)); },
+    async pruneStore(prefix, keep) {   // Top carriers: all but the keep newest saved answers under prefix are removed
+      const gone = [...store.values()].filter((r) => r.id.startsWith(prefix)).sort((a, b) => b.fetched_at.localeCompare(a.fetched_at)).slice(keep);
+      for (const r of gone) store.delete(r.id);
+      return gone.length;
+    },
     async entityFields(limit) {
       return [...store.values()].filter((r) => r.kind === "entity").slice(0, limit).map((r) => {
         const e = r.doc as Record<string, unknown>, s = (v: unknown) => (v === null || v === undefined ? null : String(v));

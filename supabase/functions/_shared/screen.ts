@@ -120,6 +120,21 @@ export type ScreenRow = { code: string; name: string | null; groupCode?: string 
 const num = (v: unknown) => { const n = v === null || v === undefined || v === "" ? NaN : Number(v); return Number.isFinite(n) ? n : null; };
 const txt = (v: unknown) => (v === null || v === undefined ? null : String(v).trim() || null);
 
+/** The route for one statement that reads every company and may run longer than a function call, shared by the
+    Screener and Top carriers: the first call submits it on Snowflake's asynchronous route and waits up to
+    SCREEN_FIRST_WAIT_MS (Snowflake's own timeout SCREEN_TIMEOUT_S); a later call, with the handle, only looks at it and
+    never resubmits. A result read by handle must be this request's statement's (exactly its columns, in order),
+    otherwise it is refused with wrongHandle. */
+export async function submitOrCheck(sf: Snowflake, built: { statement: string; bindings: Binding[]; resultColumns: string[] }, opts: { handle?: string; waitMs?: number; wrongHandle: string }) {
+  const got = opts.handle !== undefined ? await sf.check(opts.handle)
+    : await sf.submit(built.statement, built.bindings, { timeoutS: SCREEN_TIMEOUT_S, waitMs: opts.waitMs ?? SCREEN_FIRST_WAIT_MS });
+  if (got.running) return got;
+  if (opts.handle !== undefined && JSON.stringify(got.result.columns.map((c) => c.name)) !== JSON.stringify(built.resultColumns)) {
+    throw new ScreenError("handle", opts.wrongHandle);
+  }
+  return got;
+}
+
 /** Runs a checked screen: ONE statement, submitted on the first call (waiting up to SCREEN_FIRST_WAIT_MS) and read by
     its handle on later calls; {running, handle} while it hasn't finished, never a partial list. A figure whose rows
     disagree for many companies is a ScreenError; a result under a handle that isn't this screen's is refused. */
@@ -127,15 +142,9 @@ export async function runScreen(sf: Snowflake, database: string, schema: string,
   const built = buildScreenSql(database, schema, mapping, r);
   if ("problem" in built) throw new ScreenError(built.code, built.problem, built.figure);
   const started = opts.now();
-  // the first call submits the statement and waits a little; later calls only look at the handle, never resubmit
-  const got = opts.handle !== undefined ? await sf.check(opts.handle)
-    : await sf.submit(built.statement, built.bindings as Binding[], { timeoutS: SCREEN_TIMEOUT_S, waitMs: opts.waitMs ?? SCREEN_FIRST_WAIT_MS });
+  const got = await submitOrCheck(sf, built, { handle: opts.handle, waitMs: opts.waitMs, wrongHandle: SCREEN_WRONG_HANDLE });
   if (got.running) return { running: true as const, handle: got.handle, waitedMs: opts.now() - started };
   const res = got.result;
-  // a result read by handle must be this request's statement's: exactly its columns, in order
-  if (opts.handle !== undefined && JSON.stringify(res.columns.map((c) => c.name)) !== JSON.stringify(built.resultColumns)) {
-    throw new ScreenError("handle", SCREEN_WRONG_HANDLE);
-  }
   const head = res.rows[0] ?? {};
   const inView = num(head.IN_VIEW) ?? 0, limitOdd = Math.max(SCREEN_ODD_FLOOR, SCREEN_ODD_SHARE * inView);
   const key = built.premium === "dpw_by_line" ? "line" : built.premium === "dpw_by_state" ? "state" : "state and line";

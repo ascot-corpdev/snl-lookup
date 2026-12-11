@@ -834,6 +834,39 @@ textarea.code{font-family:Consolas,Menlo,monospace;font-size:12px;min-height:220
 @media (max-width:560px){.scpicks{grid-template-columns:minmax(0,1fr)}.scfrow{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.scfrow .f:first-child{grid-column:1/-1}}
 .cbplegend td:first-child{min-width:0;max-width:320px}
 @media (max-width:560px){.cbmgrid{grid-template-columns:minmax(0,1fr)}.cbmsmall{grid-template-columns:repeat(auto-fill,minmax(58px,1fr))}}
+/* Analytics (every login): Top carriers */
+.ansec{display:flex;flex-wrap:wrap;gap:6px;min-width:0}
+.ansection{display:flex;flex-direction:column;gap:14px;min-width:0}
+.tcpicks{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:12px 14px;min-width:0}
+#tc_lines_box{max-height:228px}
+.tcmeasure{border:0;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;min-width:0}
+.tcrad{display:inline-flex;align-items:center;gap:5px;font-size:13px;cursor:pointer}
+.tcrad input{margin:0}
+.tcchart{position:relative;min-width:0}
+.tcsvg{display:block;width:100%;height:auto;max-width:100%}
+.tcsvg text{font-family:var(--font);font-size:12px;fill:var(--muted)}
+.tcsvg text.tclab{font-weight:bold}
+.tcsvg .ax{stroke:var(--grid);stroke-width:1}
+.tcsvg .ax0{stroke:var(--ink);stroke-width:1}
+.tcsvg .tcln{fill:none;stroke-width:2.2;stroke-linejoin:round}
+.tcsvg .tcpt{cursor:pointer;outline:none}
+.tcsvg .tcpt:focus-visible .tcmk,.tcsvg .tcpt:hover .tcmk{stroke:var(--magenta);stroke-width:3}
+.tckey{flex:none;vertical-align:middle}
+.tcser{display:inline-flex;align-items:center;gap:6px}
+#tcPicks .cchip{gap:6px}
+#tcWrap,#tcChartWrap{position:relative}   /* keeps the screen-reader labels inside the boxes that scroll */
+.tctbl td:nth-child(2){min-width:220px}
+.tctbl .tcname{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:6px;font-weight:bold;color:var(--ink);overflow-wrap:anywhere}
+.tctbl .tcname:hover span,.tctbl .tcname:focus-visible span{text-decoration:underline;color:var(--blue)}
+.tctbl .tcname:focus-visible{outline:2px solid var(--magenta);outline-offset:2px}
+.tctbl tr.tcrow{cursor:pointer}
+.tctbl tr.tcon td{background:var(--alt)}
+.tctbl tr.tcmem td{background:var(--tile);font-size:12px}
+.tctbl .scgrp{display:block}
+.tctbl .tcmore{display:inline-block;margin-top:2px;font-size:12px}
+.tcopen{display:inline-flex;gap:4px;flex-wrap:nowrap}
+@media (max-width:700px){.tcpicks{grid-template-columns:minmax(0,1fr)}}
+@media print{.tctbl tr.tcon td,.tctbl tr.tcmem td{background:none}}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
@@ -860,6 +893,7 @@ textarea.code{font-family:Consolas,Menlo,monospace;font-size:12px;min-height:220
       <a href="#market" data-view="market">Market</a>
       <a href="#earnings" data-view="earnings">Earnings</a>
       <a href="#statutory" data-view="statutory">Statutory</a>
+      <a href="#analytics" data-view="analytics">Analytics</a>
       <a href="#combination" data-view="combination" hidden>Combination</a>
       <a href="#screener" data-view="screener" hidden>Screener</a>
       <a href="#profile" data-view="profile">Profile</a>
@@ -3376,6 +3410,7 @@ function suHelpHTML(){
       <li><b>plus</b> adds up to 4 more columns of the same row to the value, such as two parts of paid-in capital; an empty one counts as zero. <b>stateStrip</b> takes text off the front of each state, so <code>"Reported:FL"</code> shows as FL.</li>
       <li><b>yearIsDate</b> takes the year from a date. <b>latest</b> keeps only the row with the highest value in that column, such as a sequence number, for each company and year. <b>sum</b> adds up rows that share everything else, such as many rows for one reinsurer.</li>
       <li><b>dpw_by_state_line</b> (direct premiums written by state and line together, for the Combination view's map): name both a <b>state</b> and a <b>line</b> column. Only that map asks for it, one year at a time.</li>
+      <li><b>dpe_by_state_line</b> and <b>loss_ratio_by_state_line</b> (direct premiums earned and the direct loss ratio by state and line together, for Top carriers on the Analytics view): name both a <b>state</b> and a <b>line</b> column, with the same line names as premiums by line. Only Top carriers asks for them, for every company at once.</li>
       <li><b>tag</b> (figures by reinsurer only, beside <b>item</b>): a column that describes each reinsurer, such as whether it is authorized or affiliated. The profile uses it to show how much is owed by reinsurers that aren't authorized.</li>
       <li><b>loaded</b> (optional, beside <b>fields</b>): the view each schema has with S&amp;P's run dates, and its date column. The results then say when S&amp;P last updated each schema a figure came from.</li>
     </ul>
@@ -7159,7 +7194,7 @@ function render(){
   dlNav();   // the Deal desk link: Corp Dev only, and only when the setting holds an https address
   fdNav();   // the front door: Home in the nav and the title as a link for those who see it; tabs, status line and Ask Claude hidden on it
   document.getElementById("stripIn").innerHTML=stripHTML();
-  v.innerHTML = fdShowing() ? fdHTML() : S.view==="screener" ? renderScreener() : S.view==="combination" ? renderCombination() : S.view==="statutory" ? renderStatutory() : S.view==="profile" ? renderProfile() : S.view==="snapshot" ? renderSnapshot() : S.view==="forms" ? renderForms() : S.view==="compare" ? renderCompare() : S.view==="market" ? renderMarket() : S.view==="earnings" ? renderEarnings() : renderFilings();
+  v.innerHTML = fdShowing() ? fdHTML() : S.view==="analytics" ? renderAnalytics() : S.view==="screener" ? renderScreener() : S.view==="combination" ? renderCombination() : S.view==="statutory" ? renderStatutory() : S.view==="profile" ? renderProfile() : S.view==="snapshot" ? renderSnapshot() : S.view==="forms" ? renderForms() : S.view==="compare" ? renderCompare() : S.view==="market" ? renderMarket() : S.view==="earnings" ? renderEarnings() : renderFilings();
   keep(); renderDrawer(); renderAsk();
   renderConn();
   renderLive();
@@ -9527,6 +9562,407 @@ document.addEventListener("keydown", e=>{   // Ctrl+Enter (or Cmd+Enter) in the 
   e.preventDefault(); scFillGo();
 });
 
+/* ---------- Analytics (every login): market figures from S&P's statutory data, one section at a time ----------
+   Stage 1 has one section, Top carriers: for a line of business (or all lines) and a state (or all states), the market's
+   direct premiums earned and direct loss ratio over the years, and the largest carriers in the latest year, added up to
+   NAIC groups or by company. The statutory function's "carriers" action reads every company in one Snowflake statement,
+   run like a screen (the first call waits about 20 seconds, then the page asks again with the handle), and keeps the
+   finished answer for everyone, so the same request opens again for nothing; Refresh may fetch it again once an hour.
+   The form, the chart's choices and the last answer stay in this page's memory only. Ask Claude is told nothing about
+   this view in this stage (askScreen gives null). */
+VIEWS.push("analytics");
+const AN_SECTIONS = [["carriers","Top carriers"]];   // the switcher shows once there is more than one
+const TC_MAX_LIMIT = 250, TC_MIN_YEARS = 2, TC_MAX_YEARS = 10, TC_MAX_PICK = 5, TC_POLL_MS = 3000, TC_MAX_MS = 5*60*1000;
+const TC_TOO_LONG = "Top carriers didn't finish in five minutes, so it was stopped. Choose a line or a state and show it again.";
+const TC_NOTES = [
+  "Figures are direct and statutory, by legal entity, added up to NAIC groups when shown by group.",
+  "The market is every company in S&P's statutory data with direct premiums earned for this line and state, not only the carriers listed.",
+  "The loss ratio is the direct loss ratio weighted by direct premiums earned. For a group and for the market it is worked out here, not reported."
+];
+const TC_COST = "Cost: one Snowflake statement the first time (about 0.02 Snowflake credit, more with no line or state chosen). A saved answer opens for nothing, and any login can refresh it once an hour. No S&P filing requests and no Claude.";
+/* The chart's lines: the market, then up to five carriers. Colours are the page's own chart colours (the pies'), and each
+   line also has its own marker and dash, so they can be told apart in grey print. */
+const TC_STYLE = [{color:"#262166", mark:"circle", dash:""}, ...[["square","7 4"],["triangle","2 3"],["diamond","9 3 2 3"],["ring","4 2"],["tdown","12 3"]].map(([mark,dash],i)=>({color:CBP_FILL[i], mark, dash}))];
+const TC_MEASURES = [["lr","Loss ratio","pct"],["prem","Earned premium","usd"],["growth","Growth in earned premium","pct"],["share","Share of market","pct"]];
+function tcFreshForm(){ return {year:String(new Date().getFullYear()-1), years:"5", line:"", lineQ:"", state:"", by:"group", limit:"50"}; }
+function freshAn(){ return {section:"carriers", tc:{form:tcFreshForm(), formErr:"", lineCache:{}, linesBusy:"", linesErr:null, run:null, view:null, open:{}, picks:[], measure:"lr", pickNote:""}}; }
+S.an=freshAn();
+const tcInfo = () => (S.st.status && S.st.status.carriers) || null;
+const tcFigIds = line => line ? ["dpe_by_state_line","loss_ratio_by_state_line"] : ["dpe_by_state","loss_ratio_by_state"];
+/* The first figure the chosen line needs that can't be read, in the function's own words (naming it and Field set-up). */
+function tcFigProblem(f){ const i=tcInfo(); if(!i||!i.figures) return ""; for(const id of tcFigIds(f.line)) if(i.figures[id]) return i.figures[id]; return ""; }
+const tcGroupOn = () => { const i=tcInfo(); return !!(i && i.group); };
+function enterAnalytics(){
+  if(!S.session) return;
+  if(!S.st.status && !S.st.loading) Promise.resolve(loadStatStatus()).then(()=>{ if(S.view==="analytics") tcLoadLines(); });
+  else tcLoadLines();
+}
+/* ----- S&P's line names for the year: the Screener's list, through an action any login may call ----- */
+async function tcLoadLines(force){
+  const tc=S.an.tc, y=tc.form.year, i=tcInfo();
+  if(!/^\d{4}$/.test(y) || !i || i.lines || tc.linesBusy===y) return;
+  if(tc.lineCache[y] && !force) return;
+  tc.linesBusy=y; tc.linesErr=null; render();
+  const r=await callFn("snl-statutory", {action:"carriers-lines", year:+y});
+  if(S.an.tc!==tc || !S.session) return;
+  tc.linesBusy="";
+  if(r.data && Array.isArray(r.data.lines)) tc.lineCache[y]={lines:r.data.lines.map(String), cut:!!r.data.cut};
+  else if(r.err!=="signin") tc.linesErr={...r, year:y};
+  render();
+}
+/* ----- the form, checked, as the request the function takes ----- */
+function tcRequest(){
+  const f=S.an.tc.form, y=new Date().getFullYear(), year=/^\d{4}$/.test(f.year)?+f.year:0, years=+f.years;
+  if(!year || year<1990 || year>y) return {err:`Choose a year between 1990 and ${y}.`};
+  if(!Number.isInteger(years) || years<TC_MIN_YEARS || years>TC_MAX_YEARS) return {err:`Show between ${TC_MIN_YEARS} and ${TC_MAX_YEARS} years.`};
+  if(year-years+1<1990) return {err:"Those years would reach back before 1990. Choose a later year or fewer years."};
+  const fp=tcFigProblem(f); if(fp) return {err:fp};
+  const limit=/^\d+$/.test(String(f.limit).trim())?+f.limit:0;
+  if(!limit || limit>TC_MAX_LIMIT) return {err:`Show between 1 and ${TC_MAX_LIMIT} carriers.`};
+  return {req:{action:"carriers", year, years, ...(f.line?{line:f.line}:{}), ...(f.state?{state:f.state}:{}), by:tcGroupOn()&&f.by==="group"?"group":"company", limit}};
+}
+function tcReadBack(q){
+  return `${q.line||"All lines"}, ${q.state?scStateName(q.state):"all states"}, ${q.year-q.years+1} to ${q.year}, ${q.by==="group"?"added up by NAIC group":"by company"}.`;
+}
+/* ----- running: as the Screener runs a screen (asked again with the handle, Stop, five minutes at most) ----- */
+function tcCancel(run){
+  const send=h=>callFn("snl-statutory", {action:"carriers-cancel", handle:h}).catch(()=>null);
+  if(run.handle){ const h=run.handle; run.handle=null; return send(h); }
+  if(run.pending) run.pending.then(x=>{ if(x && x.data && x.data.running && typeof x.data.handle==="string") send(x.data.handle); });
+  return Promise.resolve(null);
+}
+function tcHalt(why){
+  const run=S.an&&S.an.tc.run; if(!run || !run.busy) return Promise.resolve(null);
+  run.busy=false; run.stopped=true; run.left=why==="left"; if(run.ctl) run.ctl.stop();
+  return tcCancel(run);
+}
+async function tcRun(refresh){
+  const tc=S.an.tc; if(tc.run && tc.run.busy) return;
+  let req;
+  if(refresh){ if(!tc.run || !tc.run.res) return; req={...tc.run.req, refresh:true}; }
+  else{ const c=tcRequest(); if(c.err){ tc.formErr=c.err; render(); document.getElementById("tcErr")?.focus?.(); return; } req=c.req; }
+  const keep=refresh ? tc.run.res : null;
+  const ctl=bsControl(), run={req:{...req}, busy:true, ctl, res:null, err:null, stopped:false, t0:Date.now(), handle:null, pending:null, kept:keep};
+  delete run.req.refresh;
+  tc.formErr=""; tc.run=run; if(!refresh){ tc.view=null; tc.open={}; tc.picks=[]; tc.pickNote=""; if(tc.measure==="share") tc.measure="lr"; } pbStart("tc"); render();
+  const mine=()=>S.an.tc===tc && tc.run===run && run.busy;
+  const busyText=()=>`Running for ${scElapsed(Date.now()-run.t0)}. Top carriers reads every company, so it can take a minute or two.`;
+  const tick=setInterval(()=>{ if(!mine()){ clearInterval(tick); return; } const el=document.getElementById("tcElapsed"); if(el && el.textContent!==busyText()) el.textContent=busyText(); }, 1000);
+  run.pending=callFn("snl-statutory", req);
+  let r=await Promise.race([run.pending, ctl.wait]);
+  while(mine() && !ctl.stopped && r.data && r.data.running===true && typeof r.data.handle==="string"){
+    run.handle=r.data.handle; run.pending=null; render();
+    await Promise.race([new Promise(res=>setTimeout(res, TC_POLL_MS)), ctl.wait]);
+    if(!mine() || ctl.stopped) break;
+    if(Date.now()-run.t0 > TC_MAX_MS){ run.busy=false; run.ctl=null; tcCancel(run); run.err={err:"timeout", msg:TC_TOO_LONG}; render(); return; }
+    r=await Promise.race([callFn("snl-statutory", {...run.req, handle:run.handle}), ctl.wait]);
+  }
+  if(S.an.tc!==tc || tc.run!==run) return;
+  if(ctl.stopped || r.err==="stopped"){ if(run.busy){ run.busy=false; run.stopped=true; tcCancel(run); } run.ctl=null; render(); return; }
+  run.busy=false; run.ctl=null; run.handle=null;
+  if(!S.session) return;
+  if(r.data && Array.isArray(r.data.carriers) && Array.isArray(r.data.market)) run.res=r.data;
+  else if(r.err!=="signin") run.err=r.data ? {err:"bad", msg:"Top carriers came back in a shape this page can't read. Try again."} : r;
+  render();
+}
+window.addEventListener("hashchange", ()=>{ if(location.hash.replace(/^#/,"")!=="analytics") tcHalt("left"); });   // leaving the view stops it
+/* ----- the answer, as the page shows it ----- */
+const tcKey = c => `${c.kind}|${c.code}`;
+const tcName = c => blank(c.name) ? (c.kind==="group" ? `NAIC group ${c.code}` : `NAIC ${c.code}`) : String(c.name);
+const tcLast = res => res.market[res.market.length-1] || {};
+const tcSlot = k => { const p=S.an.tc.picks.find(x=>x.k===k); return p ? p.slot : -1; };
+function tcRows(res){
+  const v=S.an.tc.view; if(!v) return res.carriers;
+  const get={rank:c=>c.rank, name:c=>tcName(c).toLowerCase(), premium:c=>c.premium, lr:c=>c.lossRatio, share:c=>c.share, chg:c=>c.shareChange, cum:c=>c.cumShare, growth:c=>c.growth}[v.k] || (c=>c.rank);
+  return sortRows(res.carriers, c=>{ const x=get(c); return blank(x) ? null : x; }, v.d);
+}
+function tcTilesHTML(res){
+  const m=tcLast(res), tile=(k, label, v, sub)=>`<div class="sntile" data-k="${k}"><span class="t2">${label}</span><b>${esc(v)}</b>${sub?`<span class="t2">${sub}</span>`:""}</div>`;
+  return `<div class="cbtiles" id="tcTiles">${tile("premium", `Market direct premiums earned, ${esc(res.year)}`, usdM(m.premium))}${tile("lr", `Market loss ratio, ${esc(res.year)}`, pct(m.lossRatio), "Weighted by premiums earned")}${tile("carriers", "Carriers", count(res.total), res.by==="group"?"Groups, and companies on their own":"Companies")}${tile("top5", "Share held by the top 5", pct(res.top5Share))}${tile("top10", "Share held by the top 10", pct(res.top10Share))}</div>`;
+}
+/* ----- the chart: the market over the years, and up to five carriers ----- */
+function tcMeasures(){ return TC_MEASURES.filter(m=>m[0]!=="share" || S.an.tc.picks.length); }
+function tcSeries(res){
+  const tc=S.an.tc, ms=tc.measure, get=o=>o ? (ms==="lr"?o.lossRatio:ms==="prem"?o.premium:ms==="growth"?o.growth:o.share) : null;
+  const out=[];
+  if(ms!=="share") out.push({k:"market", name:"Market", short:"Market", style:TC_STYLE[0], pts:res.market.map(m=>({year:m.year, v:isNum(get(m))?+get(m):null, extra:`${plural(m.companies,"company","companies")}`}))});
+  for(const p of tc.picks){ const c=res.carriers.find(x=>tcKey(x)===p.k); if(!c) continue;
+    out.push({k:p.k, name:tcName(c), short:tcName(c), style:TC_STYLE[p.slot+1], pts:c.history.map(h=>({year:h.year, v:isNum(get(h))?+get(h):null, extra:`share ${pct(h.share)}`}))}); }
+  return out;
+}
+function tcTicks(lo, hi){
+  if(!(hi>lo)) hi=lo+1;
+  const raw=(hi-lo)/4, mag=Math.pow(10, Math.floor(Math.log10(raw))), step=[1,2,2.5,5,10].map(x=>x*mag).find(x=>x>=raw-1e-12);
+  const a=Math.floor(lo/step+1e-9)*step, b=Math.ceil(hi/step-1e-9)*step, out=[];
+  for(let v=a; v<=b+step/2; v+=step) out.push(Math.round(v/step)*step);
+  return out;
+}
+const tcFmt = (unit, v) => unit==="usd" ? usdM(v) : pct(v);
+function tcMarkSVG(mark, x, y, s, color){
+  const f=n=>n.toFixed(1);
+  if(mark==="circle") return `<circle class="tcmk" cx="${f(x)}" cy="${f(y)}" r="${s}" fill="${color}" stroke="${color}"></circle>`;
+  if(mark==="ring") return `<circle class="tcmk" cx="${f(x)}" cy="${f(y)}" r="${s}" fill="#FFFFFF" stroke="${color}" stroke-width="2"></circle>`;
+  if(mark==="square") return `<rect class="tcmk" x="${f(x-s)}" y="${f(y-s)}" width="${2*s}" height="${2*s}" fill="${color}" stroke="${color}"></rect>`;
+  const d = mark==="triangle" ? `M${f(x)} ${f(y-s*1.25)}L${f(x+s*1.15)} ${f(y+s*0.85)}L${f(x-s*1.15)} ${f(y+s*0.85)}Z`
+    : mark==="tdown" ? `M${f(x)} ${f(y+s*1.25)}L${f(x+s*1.15)} ${f(y-s*0.85)}L${f(x-s*1.15)} ${f(y-s*0.85)}Z`
+    : `M${f(x)} ${f(y-s*1.35)}L${f(x+s*1.35)} ${f(y)}L${f(x)} ${f(y+s*1.35)}L${f(x-s*1.35)} ${f(y)}Z`;
+  return `<path class="tcmk" d="${d}" fill="${color}" stroke="${color}"></path>`;
+}
+const tcKeySVG = st => `<svg class="tckey" width="30" height="12" viewBox="0 0 30 12" aria-hidden="true" focusable="false"><line x1="1" y1="6" x2="29" y2="6" stroke="${st.color}" stroke-width="2.2" ${st.dash?`stroke-dasharray="${st.dash}"`:""}></line>${tcMarkSVG(st.mark, 15, 6, 3.6, st.color)}</svg>`;
+let TC_VM=null;   // the chart as last drawn, for its hover panel (this page's memory only)
+function tcChartSVG(res){
+  const tc=S.an.tc, [ms,mlabel,unit]=TC_MEASURES.find(m=>m[0]===tc.measure), series=tcSeries(res), years=res.market.map(m=>m.year);
+  const vals=series.flatMap(s=>s.pts.map(p=>p.v)).filter(v=>v!==null);
+  if(!vals.length){ TC_VM=null; return `<p class="t2" id="tcChartNone">There is no ${esc(mlabel.toLowerCase())} to draw for these years.</p>`; }
+  const nar=snapNarrow(), W=nar?360:1240, H=nar?250:340, L=nar?54:70, R=nar?92:200, T=14, B=28;
+  const lo=Math.min(0, ...vals), hi=Math.max(0, ...vals), ticks=tcTicks(lo, hi), y0=ticks[0], y1=ticks[ticks.length-1];
+  const x=i=>years.length<2 ? (L+W-R)/2 : L+i*(W-L-R)/(years.length-1), y=v=>T+(y1-v)/(y1-y0)*(H-T-B);
+  let g="";
+  for(const t of ticks) g+=`<line class="${t===0?"ax0":"ax"}" x1="${L}" x2="${W-R}" y1="${y(t).toFixed(1)}" y2="${y(t).toFixed(1)}"></line><text x="${L-6}" y="${(y(t)+4).toFixed(1)}" text-anchor="end">${esc(tcFmt(unit, unit==="usd"?t:t))}</text>`;
+  const step=nar&&years.length>6?2:1;
+  years.forEach((yr,i)=>{ if(i%step===0 || i===years.length-1) g+=`<text x="${x(i).toFixed(1)}" y="${H-8}" text-anchor="middle">${yr}</text>`; });
+  const labels=[];
+  series.forEach(s=>{
+    let d="", pen=false;
+    s.pts.forEach((p,i)=>{ if(p.v===null){ pen=false; return; } d+=`${pen?"L":"M"}${x(i).toFixed(1)} ${y(p.v).toFixed(1)}`; pen=true; });
+    if(d) g+=`<path class="tcln" d="${d}" stroke="${s.style.color}" ${s.style.dash?`stroke-dasharray="${s.style.dash}"`:""}></path>`;
+    s.pts.forEach((p,i)=>{ if(p.v===null) return;
+      const say=`${s.name}, ${p.year}: ${tcFmt(unit, p.v)}`;
+      g+=`<g class="tcpt" tabindex="0" role="graphics-symbol" data-tcpt="${esc(s.k)}" data-i="${i}" aria-label="${esc(say)}">${tcMarkSVG(s.style.mark, x(i), y(p.v), nar?3.6:4.2, s.style.color)}</g>`; });
+    const lastI=s.pts.map(p=>p.v!==null).lastIndexOf(true);
+    if(lastI>=0){ const max=nar?11:26, t=s.short.length>max?s.short.slice(0,max-1)+"…":s.short; labels.push({y:y(s.pts[lastI].v)+4, x:x(lastI)+9, t, color:s.style.color}); }
+  });
+  labels.sort((a,b)=>a.y-b.y);
+  for(let i=1;i<labels.length;i++) if(labels[i].y-labels[i-1].y<14) labels[i].y=labels[i-1].y+14;
+  const over=labels.length ? labels[labels.length-1].y-(H-B+4) : 0; if(over>0) labels.forEach(l=>{ l.y-=over; });
+  for(const l of labels) g+=`<text class="tclab" x="${Math.min(l.x, W-R+9).toFixed(1)}" y="${l.y.toFixed(1)}" fill="${l.color}">${esc(l.t)}</text>`;
+  TC_VM={series, years, unit, mlabel};
+  const title=`${mlabel}, ${years[0]} to ${years[years.length-1]}: ${series.map(s=>s.name).join(", ")}`;
+  const desc=`${series.map(s=>`${s.name}: ${s.pts.map(p=>`${p.year} ${p.v===null?"n/d":tcFmt(unit, p.v)}`).join(", ")}`).join(". ")}. The axis starts at ${tcFmt(unit, y0)}. The same figures are in the table under the chart.`;
+  return `<svg class="tcsvg" id="tcSvg" viewBox="0 0 ${W} ${H}" role="group" aria-labelledby="tcSvgT" aria-describedby="tcSvgD"><title id="tcSvgT">${esc(title)}</title><desc id="tcSvgD">${esc(desc)}</desc>${g}</svg>`;
+}
+function tcChartTableHTML(res){
+  if(!TC_VM) return "";
+  const {series, years, unit, mlabel}=TC_VM;
+  return `<div class="tbl-wrap" data-keep id="tcChartWrap"><table class="cbtbl" id="tcChartTbl"><caption class="sr">${esc(mlabel)} by year, the figures in the chart</caption><thead><tr><th>${esc(mlabel)}</th>${years.map(y=>`<th class="num">${y}</th>`).join("")}</tr></thead>
+    <tbody>${series.map(s=>`<tr data-k="${esc(s.k)}"><td><span class="tcser">${tcKeySVG(s.style)}<span>${esc(s.name)}</span></span></td>${s.pts.map(p=>`<td class="num">${esc(p.v===null?"n/d":tcFmt(unit, p.v))}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+}
+function tcChartHTML(res){
+  const tc=S.an.tc, ms=tcMeasures();
+  if(!ms.some(m=>m[0]===tc.measure)) tc.measure="lr";
+  const radios=ms.map(([id,label])=>`<label class="tcrad"><input type="radio" name="tc_measure" value="${id}" data-tc-measure ${tc.measure===id?"checked":""}> ${esc(label)}</label>`).join("");
+  const chips=tc.picks.map(p=>{ const c=res.carriers.find(x=>tcKey(x)===p.k); if(!c) return ""; return `<span class="cchip">${tcKeySVG(TC_STYLE[p.slot+1])}<b>${esc(tcName(c))}</b><button type="button" data-act="tc-unpick" data-k="${esc(p.k)}" aria-label="Take ${esc(tcName(c))} off the chart">×</button></span>`; }).join("");
+  const svg=tcChartSVG(res);
+  return `<section class="snblk" id="tcChart" aria-labelledby="tcChartH"><div class="blk-h"><h3 id="tcChartH">The market over the years</h3></div>
+    <fieldset class="tcmeasure" id="tcMeasure"><legend class="sr">Show</legend><span class="t2">Show:</span>${radios}</fieldset>
+    <div class="chips" id="tcPicks" aria-label="Carriers on the chart">${chips}</div>
+    <p class="t2" id="tcPickHint">${tc.picks.length?`${plural(tc.picks.length,"carrier")} on the chart, up to ${TC_MAX_PICK}. Click a row again, or ×, to take one off.`:`The market average by default. Click a carrier's row in the table to add its line (up to ${TC_MAX_PICK}).`}${tc.measure==="share"?" Share of market is each carrier's premiums earned over the market's.":""}</p>
+    ${tc.pickNote?`<p class="t2" id="tcPickNote" role="status">${esc(tc.pickNote)}</p>`:""}
+    <div class="tcchart" id="tcChartBox">${svg}<div class="cbmtip" id="tcTip" aria-hidden="true" hidden></div></div>${tcChartTableHTML(res)}</section>`;
+}
+/* ----- the ranked table ----- */
+function tcTableHTML(res){
+  const tc=S.an.tc, v=tc.view||{k:"rank", d:1}, grp=res.by==="group";
+  const th=(key, label, num)=>`<th class="${num?"num":""}" aria-sort="${v.k===key?(v.d>0?"ascending":"descending"):"none"}"><button type="button" class="cbmsort" data-act="tc-sort" data-k="${key}" aria-label="Sort by ${esc(label)}">${esc(label)}${v.k===key?(v.d>0?" ▲":" ▼"):""}</button></th>`;
+  const head=`<tr>${th("rank","Rank",true)}${th("name", grp?"Carrier":"Company")}${th("premium","Earned premium $M",true)}${th("lr","Loss ratio",true)}${th("share","Share",true)}${th("chg","Change in share",true)}${th("cum","Cumulative share",true)}${th("growth","Growth",true)}<th><span class="sr">Open in another view</span></th></tr>`;
+  const open=(kind, code, name, label)=>`<span class="tcopen"><button type="button" class="btn sm" data-act="tc-open" data-to="statutory" data-kind="${kind}" data-code="${esc(code)}" data-name="${esc(name)}" aria-label="Open ${esc(label)} in Statutory">Statutory</button>${kind==="company"?`<button type="button" class="btn sm" data-act="tc-open" data-to="profile" data-kind="company" data-code="${esc(code)}" data-name="${esc(name)}" aria-label="Open ${esc(label)} in Profile">Profile</button>`:""}</span>`;
+  const body=tcRows(res).map(c=>{
+    const k=tcKey(c), name=tcName(c), slot=tcSlot(k), on=slot>=0, isOpen=!!tc.open[k];
+    const sub=c.kind==="group" ? `<span class="t2 scgrp">NAIC group ${esc(c.code)} · ${esc(plural(c.companies,"company","companies"))}</span>` : `<span class="t2 scgrp">NAIC ${esc(c.code)}${grp?" · on its own":""}</span>`;
+    const tog=c.kind==="group" ? `<button type="button" class="lnk tcmore" data-act="tc-members" data-k="${esc(k)}" aria-expanded="${isOpen}">${isOpen?"Hide its companies":`Show its ${plural(c.companies,"company","companies")}`}</button>` : "";
+    let h=`<tr data-k="${esc(k)}" class="tcrow${on?" tcon":""}"><td class="num">${esc(c.rank)}</td><td><button type="button" class="tcname" data-act="tc-pick" data-k="${esc(k)}" aria-pressed="${on}" aria-label="${esc(`${name}: ${on?"on the chart; press to take it off":"press to add its line to the chart"}`)}">${on?tcKeySVG(TC_STYLE[slot+1]):""}<span>${esc(name)}</span></button>${sub}${tog}</td>`
+      +`<td class="num" data-c="premium">${esc(usdM(c.premium))}</td><td class="num" data-c="lr">${esc(pct(c.lossRatio))}</td><td class="num" data-c="share">${esc(pct(c.share))}</td>`
+      +`<td class="num cbchgc" data-c="chg">${isNum(c.shareChange)?cbChgHTML({v:+c.shareChange, unit:"pts"}, ""):"n/d"}</td><td class="num" data-c="cum">${esc(pct(c.cumShare))}</td><td class="num" data-c="growth">${esc(pct(c.growth))}</td><td>${open(c.kind, c.code, c.name||"", name)}</td></tr>`;
+    if(c.kind==="group" && isOpen){
+      for(const m of c.members||[]){ const mn=blank(m.name)?`NAIC ${m.code}`:m.name;
+        h+=`<tr class="tcmem" data-member="${esc(m.code)}" data-of="${esc(k)}"><td></td><td><span class="t1">${esc(mn)}</span><span class="t2 scgrp">NAIC ${esc(m.code)} · in ${esc(name)}</span></td><td class="num">${esc(usdM(m.premium))}</td><td class="num">${esc(pct(m.lossRatio))}</td><td class="num">${esc(pct(m.share))}</td><td></td><td></td><td></td><td>${open("company", m.code, m.name||"", mn)}</td></tr>`; }
+      if(c.membersMore) h+=`<tr class="tcmem tcmore" data-of="${esc(k)}"><td></td><td colspan="8" class="t2">${esc(`and ${plural(c.membersMore,"more company","more companies")}, not listed here`)}</td></tr>`;
+    }
+    return h;
+  }).join("");
+  return `<div class="tbl-wrap" data-keep id="tcWrap"><table class="cbtbl tctbl" id="tcTable"><caption class="sr">The largest carriers in ${esc(res.year)}, ranked by direct premiums earned</caption><thead>${head}</thead><tbody>${body}</tbody></table></div>`;
+}
+function tcShownText(res){
+  const n=res.carriers.length, what=res.by==="group"?"carriers":"companies";
+  return res.cut ? `Showing the largest ${count(n)} of ${count(res.total)} ${what}.` : `${plural(res.total, res.by==="group"?"carrier":"company", what)} in ${res.year}, largest first.`;
+}
+function tcNotesHTML(res){
+  const notes=[...TC_NOTES, ...(res&&Array.isArray(res.notes)?res.notes.map(String):[]), TC_COST];
+  return `<ul class="cbnotes" id="tcNotes">${notes.map(n=>`<li>${esc(n)}</li>`).join("")}</ul><p class="source" id="tcSource">Source: S&amp;P Global Market Intelligence statutory data, as filed${res&&res.fetchedAt?`, fetched ${esc(fmtAt(res.fetchedAt))}`:""}. US dollars are shown in $M.</p>`;
+}
+function tcResultsHTML(){
+  const tc=S.an.tc, run=tc.run; if(!run) return "";
+  const rb=`<p class="scread" id="tcReadBack"><b>Top carriers:</b> ${esc(tcReadBack(run.req))}</p>`;
+  if(run.busy) return rb+`<div class="banner" id="tcBusy" role="status"><span id="tcElapsed">${esc(`Running for ${scElapsed(Date.now()-run.t0)}. Top carriers reads every company, so it can take a minute or two.`)}</span>${pbHTML("tc", {name:"Top carriers", time:false})}<button type="button" class="btn sm" data-act="tc-stop">Stop</button></div>`;
+  if(run.stopped) return rb+`<div class="banner" id="tcStopped" role="status"><span>${run.left?"Top carriers was stopped when you left Analytics, so nothing is shown from it.":"You stopped Top carriers before it came back, so nothing is shown from it."}</span><button type="button" class="btn sm" data-act="tc-retry">Show it again</button></div>`;
+  if(run.err){
+    const e=run.err;
+    if(e.err==="gone") return rb+`<div class="banner" id="tcGone" role="alert"><span>${esc(e.msg)}</span><button type="button" class="btn sm" data-act="tc-retry">Show it again</button></div>`;
+    if(e.err==="timeout") return rb+`<div class="banner" id="tcTimeout" role="alert"><span><b>Top carriers took too long.</b> ${esc(e.msg)}</span><button type="button" class="btn sm" data-act="tc-retry">Try again</button></div>`;
+    if(e.err==="not_mapped" || e.err==="fans_out" || e.err==="group" || e.err==="not_configured") return rb+`<div class="info" id="tcCant" role="status"><span><b>Top carriers can't be shown yet.</b> ${esc(e.msg)}</span></div>`;
+    return rb+problemHTML(e, "Top carriers didn't come back.", "tc-retry").replace('<div class="', '<div id="tcFailed" class="');
+  }
+  const res=run.res; if(!res) return rb;
+  const soon=isNum(Date.parse(res.refreshAfter)) && Date.now()<Date.parse(res.refreshAfter);
+  const fetched=`<div class="blk-h" id="tcFetchedBar"><p class="t2" id="tcFetched" style="flex:1 1 260px;margin:0">${esc(`Fetched ${fmtAt(res.fetchedAt)}${res.fromStore?", saved for everyone":""}.`)}${soon?` ${esc(`Refresh is possible again at ${fmtTime(res.refreshAfter)}, an hour after it was fetched.`)}`:""}</p><button type="button" class="btn sm" id="tcRefresh" data-act="tc-refresh" ${soon?"disabled":""}>Refresh</button></div>`;
+  let h=rb+fetched;
+  if(res.refreshRefused) h+=`<div class="info" id="tcRefreshNote" role="status"><span>${esc(res.refreshRefused)}</span></div>`;
+  if(!res.carriers.length) return h+`<div class="empty" id="tcNone"><p><b>S&amp;P returned no premiums for this line and state in ${esc(res.year)}.</b> That isn't proof that none were written. Check the line, the state and the year: statements for a year come in during the spring after it.</p></div>`+tcNotesHTML(res);
+  h+=tcTilesHTML(res)+tcChartHTML(res);
+  const exp=`<span class="inline"><button type="button" class="btn sm" data-act="tc-export" data-fmt="csv">Export CSV</button><button type="button" class="btn sm" data-act="tc-export" data-fmt="xlsx">Export XLSX</button></span>`;
+  h+=`<section class="snblk" id="tcRanked" aria-labelledby="tcRankH"><div class="blk-h"><h3 id="tcRankH">Top carriers in ${esc(res.year)}</h3>${exp}</div><p class="t2" id="tcShown">${esc(tcShownText(res))}</p>`;
+  if(res.cut) h+=`<div class="info" id="tcCut" role="status"><span>${esc(`Showing the largest ${count(res.carriers.length)} of ${count(res.total)} ${res.by==="group"?"carriers":"companies"}. Shares and the cumulative share are of the whole market; sorting the table reorders only these ${count(res.carriers.length)}.`)}</span></div>`;
+  h+=`<p class="t2" id="tcChgNote">Change in share is in percentage points on ${esc(res.year-1)}. Growth is the change in earned premium on ${esc(res.year-1)}. Arrows show direction only: a lower loss ratio isn't marked as better here.</p>`;
+  h+=tcTableHTML(res)+`</section>`+tcNotesHTML(res);
+  return h;
+}
+/* ----- the form ----- */
+function tcLinesHTML(){
+  const tc=S.an.tc, f=tc.form, i=tcInfo(), y=f.year, c=tc.lineCache[y], e=tc.linesErr;
+  const opt=(v, label)=>`<label class="scopt"><input type="radio" name="tc_line" data-tc-line value="${esc(v)}" ${f.line===v?"checked":""}> ${esc(label)}</label>`;
+  let list=opt("", "All lines");
+  if(f.line && !(c && c.lines.includes(f.line))) list+=opt(f.line, f.line);
+  if(i && i.lines) list+=`<p class="t2" id="tcLinesOff">One line can't be chosen yet: S&amp;P's line names come from direct premiums written by line, which isn't mapped (map dpw_by_line in Field set-up on the Statutory view). All lines still works.</p>`;
+  else if(tc.linesBusy===y) list+=`<p class="t2" id="tcLinesBusy" role="status">Getting S&amp;P's line names for ${esc(y)}…</p>`;
+  else if(e && e.year===y) list+=`<div class="banner" id="tcLinesErr" role="alert"><span>S&amp;P's line names for ${esc(y)} couldn't be loaded. ${esc(errText(e))} All lines still works.</span><button type="button" class="btn sm" data-act="tc-lines-retry">Try again</button></div>`;
+  else if(c){ const q=f.lineQ.trim().toLowerCase(), shown=c.lines.filter(l=>l===f.line || !q || l.toLowerCase().includes(q));   // the chosen line stays in sight
+    list+=shown.map(l=>opt(l, l)).join("")+(shown.length||!q?"":`<p class="t2">No line name contains "${esc(f.lineQ)}".</p>`)+(c.lines.length?"":`<p class="t2" id="tcLinesEmpty">S&amp;P returned no line names for ${esc(y)}.</p>`); }
+  return list;
+}
+function tcFormHTML(){
+  const tc=S.an.tc, f=tc.form, busy=!!(tc.run&&tc.run.busy), y=new Date().getFullYear(), gOn=tcGroupOn(), fp=tcFigProblem(f);
+  if(!gOn) f.by="company";
+  const c=tc.lineCache[f.year];
+  return `<form class="tcard" id="tcForm" novalidate aria-label="Top carriers"><h3>Choose the market</h3>
+    <div class="tcpicks"><fieldset class="f scpick" id="tc_lines"><legend>Line of business <em>as S&amp;P names it</em></legend>
+      ${c&&c.lines.length?`<input type="search" id="tc_lineQ" value="${esc(f.lineQ)}" placeholder="Search the line names" aria-label="Search the line names" autocomplete="off">`:""}
+      <div class="scbox" id="tc_lines_box" data-keep>${tcLinesHTML()}</div></fieldset>
+      <div class="fgrid" style="align-content:start">
+        <label class="f">State<select id="tc_state" data-bind="an.tc.form.state" data-tc-render><option value="" ${!f.state?"selected":""}>All states</option>${scStates().map(s=>`<option value="${s}" ${f.state===s?"selected":""}>${esc(scStateName(s))}</option>`).join("")}</select></label>
+        <label class="f">Latest year<input type="number" id="tc_year" data-bind="an.tc.form.year" value="${esc(f.year)}" min="1990" max="${y}" step="1"></label>
+        <label class="f">Years shown<select id="tc_years" data-bind="an.tc.form.years">${Array.from({length:TC_MAX_YEARS-TC_MIN_YEARS+1},(_,i)=>i+TC_MIN_YEARS).map(n=>`<option value="${n}" ${String(f.years)===String(n)?"selected":""}>${n} years</option>`).join("")}</select></label>
+        <label class="f">Carriers<select id="tc_by" data-bind="an.tc.form.by"><option value="group" ${f.by==="group"?"selected":""} ${gOn?"":"disabled"}>Added up by NAIC group</option><option value="company" ${f.by==="company"?"selected":""}>By company</option></select></label>
+        <label class="f"><span>How many to show <em>up to ${TC_MAX_LIMIT}</em></span><input type="number" id="tc_limit" data-bind="an.tc.form.limit" value="${esc(f.limit)}" min="1" max="${TC_MAX_LIMIT}" step="1"></label>
+      </div></div>
+    ${gOn?"":`<p class="t2" id="tcGroupOff">Adding up by NAIC group needs the company look-up, with its group code column, mapped in Field set-up on the Statutory view. Until then carriers are shown by company.</p>`}
+    ${fp?`<div class="info" id="tcFigOff" role="status"><span>${esc(fp)}</span></div>`:""}
+    ${tc.formErr?`<p class="err" id="tcErr" role="alert" tabindex="-1">${esc(tc.formErr)}</p>`:""}
+    <div class="toolbar"><button type="button" class="btn primary" id="tcGo" data-act="tc-go" ${busy?"disabled":""}>${busy?"Running…":"Show"}</button><span class="t2" id="tcChosen">${esc(`${f.line||"All lines"}, ${f.state?scStateName(f.state):"all states"}`)}</span></div></form>`;
+}
+function renderAnalytics(){
+  const head=`<div><h2 class="action-title">Analytics: the market from statutory data</h2>
+    <p class="sub">Market figures for a line of business and a state, from S&amp;P's statutory data on every company that files a US statement.</p></div>`;
+  const sec=`<nav class="ansec" id="anSections" aria-label="Analytics sections" ${AN_SECTIONS.length<2?"hidden":""}>${AN_SECTIONS.map(([id,label])=>`<button type="button" class="btn sm${S.an.section===id?" primary":""}" data-act="an-section" data-sec="${id}" aria-pressed="${S.an.section===id}">${esc(label)}</button>`).join("")}</nav>`;
+  const s=S.st.status;
+  let body;
+  if(!s) body=S.st.statusErr ? problemHTML(S.st.statusErr, "Couldn't check the statutory data.", "stat-status-retry") : `<div class="banner" role="status"><span>Checking whether statutory data is set up…</span></div>`;
+  else if(!s.configured) body=`<div class="info" id="tcOff" role="status"><span><b>Statutory data isn't set up yet,</b> so there is nothing to show. It needs a Snowflake reader account from S&amp;P (README, step 7).</span></div>`;
+  else if(!s.mapped) body=`<div class="info" id="tcUnmapped" role="status"><span><b>Snowflake is connected, but the statutory fields aren't mapped yet.</b> A Corp Dev login maps them in Field set-up on the <a href="#statutory">Statutory view</a>.</span></div>`;
+  else if(!s.carriers) body=`<div class="info" id="tcNotDeployed" role="status"><span><b>Top carriers needs the latest statutory function.</b> Run: supabase functions deploy snl-statutory --no-verify-jwt (see the README).</span></div>`;
+  else body=tcFormHTML()+`<div id="tcResults" style="display:flex;flex-direction:column;gap:14px;min-width:0" aria-live="polite">${tcResultsHTML()}</div>${S.an.tc.run&&S.an.tc.run.res?"":tcNotesHTML(null)}`;
+  return head+sec+`<section class="ansection" id="anCarriers" aria-labelledby="anCarriersH"><h3 class="sr" id="anCarriersH">Top carriers</h3>${body}</section>`;
+}
+/* ----- export: the table and the market by year in one file, with what was asked and the notes ----- */
+function tcExport(){
+  const run=S.an.tc.run, res=run&&run.res; if(!res || !res.carriers.length) return null;
+  const n=v=>isNum(v)?Math.round(+v*10000)/10000:"n/d", d=v=>isNum(v)?Math.round(+v):"n/d";
+  const cols=["Rank","Carrier","Kind","NAIC code","Earned premium US dollars","Loss ratio %","Market share %","Change in share pts","Cumulative share %","Growth %"], w=cols.length, pad=k=>Array(Math.max(0,k)).fill("");
+  const rows=[];
+  for(const c of tcRows(res)){
+    rows.push([c.rank, tcName(c), c.kind==="group"?"NAIC group":"Company", c.code, d(c.premium), n(c.lossRatio), n(c.share), n(c.shareChange), n(c.cumShare), n(c.growth)]);
+    for(const m of c.members||[]) rows.push(["", blank(m.name)?`NAIC ${m.code}`:m.name, `Member of ${tcName(c)}`, m.code, d(m.premium), n(m.lossRatio), n(m.share), "", "", ""]);
+    if(c.membersMore) rows.push(["", `and ${plural(c.membersMore,"more company","more companies")}, not listed`, `Member of ${tcName(c)}`, ...pad(w-3)]);
+  }
+  rows.push(pad(w), ["Market by year", "Market direct premiums earned US dollars", "Market loss ratio %", "Growth %", "Companies", "Carriers", ...pad(w-6)]);
+  for(const m of res.market) rows.push([String(m.year), d(m.premium), n(m.lossRatio), n(m.growth), m.companies, m.carriers, ...pad(w-6)]);
+  const q=run.req, about=[["Line", q.line||"All lines"], ["State", q.state?`${scStateName(q.state)} (${q.state})`:"All states"], ["Year", String(res.year)], ["Years", `${res.fromYear} to ${res.year}`],
+    ["Basis", res.by==="group"?"Added up by NAIC group":"By company"], ["Shown", tcShownText(res)], ["Fetched", String(res.fetchedAt||"")],
+    ...[...TC_NOTES, ...(Array.isArray(res.notes)?res.notes.map(String):[])].map(x=>["Note", x]), ["Source", "S&P Global Market Intelligence statutory data, as filed"]];
+  rows.push(pad(w), ...about.map(x=>[...x, ...pad(w-2)]));
+  return {name:`snl-top-carriers-${TODAY()}`, sheet:"Top carriers", cols, rows};
+}
+/* ----- opening a company or group elsewhere, as the Screener's rows do ----- */
+function tcOpen(to, kind, code, name){
+  if(!naicOk(code)) return;
+  const year=S.an.tc.run&&S.an.tc.run.res ? +S.an.tc.run.res.year : new Date().getFullYear()-1;
+  if(to==="statutory"){
+    const st=S.st, k=kind==="group"?"group":"company"; st.kind=k; st.codes=String(code); st.toYear=String(year); st.fromYear=String(year-4); st.formErr="";
+    if(!blank(name)) statFind().names[k][code]=String(name);
+    location.hash="#statutory"; runStat(false);
+  } else if(to==="profile" && kind==="company"){
+    S.pf.kind="company"; S.pf.find.matches=null; location.hash="#profile"; pfChoose(code, name);
+  }
+}
+function tcPick(k){
+  const tc=S.an.tc, res=tc.run&&tc.run.res; if(!res || !res.carriers.some(c=>tcKey(c)===k)) return;
+  const at=tc.picks.findIndex(p=>p.k===k);
+  if(at>=0){ tc.picks.splice(at,1); tc.pickNote=""; if(!tc.picks.length && tc.measure==="share") tc.measure="lr"; }
+  else if(tc.picks.length>=TC_MAX_PICK) tc.pickNote=`The chart shows up to ${TC_MAX_PICK} carriers. Take one off to add another.`;
+  else{ const used=new Set(tc.picks.map(p=>p.slot)); let slot=0; while(used.has(slot)) slot++; tc.picks.push({k, slot}); tc.pickNote=""; }
+  render();
+}
+/* ----- events ----- */
+document.addEventListener("click", e=>{
+  const t=e.target.closest&&e.target.closest("[data-act]");
+  if(!t){   // a click anywhere else on a carrier's row adds or takes off its line
+    const tr=e.target.closest&&e.target.closest("#tcTable tr.tcrow"); if(tr && S.session && S.view==="analytics") tcPick(tr.dataset.k);
+    return;
+  }
+  if(!/^(tc|an)-/.test(t.dataset.act) || !S.session) return;
+  const tc=S.an.tc;
+  switch(t.dataset.act){
+    case "tc-go": tcRun(false); break;
+    case "tc-retry": if(tc.run) { const keep=tc.run.req; tc.run=null; Object.assign(tc.form, {year:String(keep.year), years:String(keep.years), line:keep.line||"", state:keep.state||"", by:keep.by, limit:String(keep.limit)}); } tcRun(false); break;
+    case "tc-refresh": tcRun(true); break;
+    case "tc-stop": if(tc.run && tc.run.busy && tc.run.ctl) tc.run.ctl.stop(); break;
+    case "tc-sort": { const k=t.dataset.k, cur=tc.view||{k:"rank", d:1}; tc.view={k, d:cur.k===k ? -cur.d : (k==="rank"||k==="name"?1:-1)}; render(); document.querySelector(`#tcTable [data-k="${CSS.escape(k)}"]`)?.focus(); break; }
+    case "tc-members": { const k=t.dataset.k; tc.open[k]=!tc.open[k]; render(); document.querySelector(`#tcTable [data-act="tc-members"][data-k="${CSS.escape(k)}"]`)?.focus(); break; }
+    case "tc-pick": { const k=t.dataset.k; tcPick(k); document.querySelector(`#tcTable [data-act="tc-pick"][data-k="${CSS.escape(k)}"]`)?.focus(); break; }
+    case "tc-unpick": tcPick(t.dataset.k); document.getElementById("tcPicks")?.querySelector("button")?.focus(); break;
+    case "tc-export": exportTable(tcExport(), t.dataset.fmt); break;
+    case "tc-open": tcOpen(t.dataset.to, t.dataset.kind, t.dataset.code, t.dataset.name); break;
+    case "tc-lines-retry": tcLoadLines(true); break;
+    case "an-section": S.an.section=t.dataset.sec; render(); break;
+  }
+});
+document.addEventListener("change", e=>{
+  const el=e.target; if(!S.session || S.view!=="analytics") return;
+  if(el.dataset && "tcLine" in el.dataset){ S.an.tc.form.line=el.value; render(); document.querySelector(`[data-tc-line][value="${CSS.escape(el.value)}"]`)?.focus(); return; }
+  if(el.dataset && "tcMeasure" in el.dataset){ S.an.tc.measure=el.value; render(); document.querySelector(`[data-tc-measure][value="${CSS.escape(el.value)}"]`)?.focus(); return; }
+  if(el.id==="tc_year"){ tcLoadLines(); render(); }
+  if(el.dataset && "tcRender" in el.dataset){ render(); el.id && document.getElementById(el.id)?.focus(); }
+});
+document.addEventListener("input", e=>{   // the line list narrows while typing, without a rebuild of the form
+  if(e.target.id!=="tc_lineQ") return;
+  S.an.tc.form.lineQ=e.target.value;
+  const box=document.getElementById("tc_lines_box"); if(box) box.innerHTML=tcLinesHTML();
+});
+document.addEventListener("keydown", e=>{
+  if(e.key==="Enter" && e.target.id && /^tc_(year|limit)$/.test(e.target.id)){ e.preventDefault(); tcRun(false); return; }
+  if((e.key==="Enter" || e.key===" ") && e.target.closest && e.target.closest("#tcSvg [data-tcpt]")){ e.preventDefault(); tcTipShow(e.target.closest("[data-tcpt]"), null); }
+  if(e.key==="Escape" && e.target.closest && e.target.closest("#tcSvg [data-tcpt]")) tcTipHide();
+});
+/* The small panel for a point, on hover, focus or a tap: the line, the year and the figure. */
+function tcTipShow(el, ev){
+  const tip=document.getElementById("tcTip"), box=document.getElementById("tcChartBox"), V=TC_VM; if(!tip || !box || !V) return;
+  const s=V.series.find(x=>x.k===el.dataset.tcpt), p=s&&s.pts[+el.dataset.i]; if(!p || p.v===null) return;
+  tip.innerHTML=`<b>${esc(s.name)}</b> <p>${esc(`${V.mlabel}, ${p.year}: ${tcFmt(V.unit, p.v)}`)}</p> ${p.extra?`<p class="t2">${esc(p.extra)}</p>`:""}`; tip.hidden=false;
+  const G=box.getBoundingClientRect(), r=el.getBoundingClientRect(), tw=tip.offsetWidth, th=tip.offsetHeight, mouse=ev&&isNum(ev.clientX);
+  const ax=mouse?ev.clientX:r.left+r.width/2, ay=mouse?ev.clientY:r.top+r.height/2;
+  let x=ax-G.left+14, y=ay-G.top+14;
+  if(x+tw>G.width) x=Math.max(0, ax-G.left-tw-14);
+  if(x+tw>G.width) x=Math.max(0, G.width-tw);
+  if(y+th>G.height) y=Math.max(0, ay-G.top-th-14);
+  tip.style.left=x+"px"; tip.style.top=y+"px";
+}
+function tcTipHide(){ const tip=document.getElementById("tcTip"); if(tip) tip.hidden=true; }
+const tcPtOf = e => e.target.closest && e.target.closest("#tcSvg [data-tcpt]");
+document.addEventListener("mouseover", e=>{ const el=tcPtOf(e); if(el) tcTipShow(el, e); });
+document.addEventListener("mouseout", e=>{ const to=e.relatedTarget; if(tcPtOf(e) && !(to&&to.closest&&to.closest("#tcSvg [data-tcpt]"))) tcTipHide(); });
+document.addEventListener("focusin", e=>{ const el=tcPtOf(e); if(el) tcTipShow(el, null); });
+document.addEventListener("focusout", e=>{ if(tcPtOf(e)) tcTipHide(); });
+document.addEventListener("click", e=>{ const el=tcPtOf(e); if(el) tcTipShow(el, e); });   // a tap, where there is no hover
+
 /* ---------- routing ---------- */
 const VIEW_KEY="snl.view";
 function enterView(){
@@ -9543,6 +9979,7 @@ function enterView(){
   if(S.view==="earnings") enterEarnings();
   if(S.view==="combination") enterCombination();
   if(S.view==="screener") enterScreener();
+  if(S.view==="analytics") enterAnalytics();
 }
 function route(){
   const h=dlRead(location.hash.replace(/^#/,"")); let v=VIEWS.includes(h)?h:null;   // view?find=NAME: the view, the name kept aside
@@ -10003,6 +10440,7 @@ function resetState(){
   resetEarnings();
   S.cb=freshCb();
   S.sc=freshSc();   // the last screen, held in memory only, goes with the session
+  S.an=freshAn();   // and so does the last Top carriers answer and the chart's choices
   pbReset();
 }
 async function onSignedIn(session){
@@ -10031,6 +10469,7 @@ async function doLogin(){
 }
 async function signOut(){
   await scHalt();   // a screen still running on Snowflake is cancelled while the session can still ask
+  await tcHalt();   // and so is a Top carriers statement
   if(CF_SIGNON){ cfSignOut(); return; }
   S.leaving=true; try{ await S.sb.auth.signOut(); }catch{} S.leaving=false;
   resetState(); S.loginErr=""; history.replaceState(null,"",location.pathname); render();

@@ -1,6 +1,7 @@
 {
  "functions/askmarket_test.ts": 1,
  "functions/bigsearch_test.ts": 6,
+ "functions/carriers_test.ts": 2,
  "functions/cfsignon_test.ts": 1,
  "functions/chat_core_test.ts": 1,
  "functions/chat_fn_test.ts": 2,
@@ -77,6 +78,7 @@
  "scripts/statkey.test.mjs": 1,
  "scripts/testparts.test.mjs": 1,
  "scripts/workflows.test.mjs": 1,
+ "web/analytics.test.cjs": 45,
  "web/answerexport.test.cjs": 8,
  "web/answerpptx.test.cjs": 20,
  "web/ask.test.cjs": 50,
