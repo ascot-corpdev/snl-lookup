@@ -51,6 +51,11 @@ nav.tabs{display:flex;gap:4px;flex-basis:100%;overflow-x:auto}
 nav.tabs a{padding:10px 16px;text-decoration:none;color:var(--ink);border-bottom:3px solid transparent;font-weight:bold;white-space:nowrap}
 nav.tabs a[aria-current="page"]{border-bottom-color:var(--magenta);color:var(--magenta)}
 nav.tabs a:hover{background:var(--alt)}
+/* The link to the team's deal tracker: after the tabs, in plain blue type with an arrow, so it reads as a way out to
+   another site rather than a view of this one */
+nav.tabs a.out{margin-left:auto;font-weight:normal;color:var(--blue);text-decoration:underline;text-underline-offset:3px;border-bottom-color:transparent}
+nav.tabs a.out:hover{background:none;color:var(--ink)}
+@media (max-width:700px){nav.tabs a.out{flex:1 1 100%;text-align:right;padding:8px 7px 10px}}
 
 /* Status strip: S&P requests used and when each source was last refreshed, on every view */
 .strip{background:var(--alt);border-bottom:1px solid var(--grid);font-size:12px}
@@ -7132,6 +7137,7 @@ function render(){
   document.querySelectorAll("nav.tabs a").forEach(a=>a.setAttribute("aria-current", a.dataset.view===tab ? "page" : "false"));
   cbTab();   // the Combination tab shows for Corp Dev logins only
   scTab();   // and so does the Screener tab
+  dlNav();   // the Deal desk link: Corp Dev only, and only when the setting holds an https address
   document.getElementById("stripIn").innerHTML=stripHTML();
   v.innerHTML = S.view==="screener" ? renderScreener() : S.view==="combination" ? renderCombination() : S.view==="statutory" ? renderStatutory() : S.view==="profile" ? renderProfile() : S.view==="snapshot" ? renderSnapshot() : S.view==="forms" ? renderForms() : S.view==="compare" ? renderCompare() : S.view==="market" ? renderMarket() : S.view==="earnings" ? renderEarnings() : renderFilings();
   keep(); renderDrawer(); renderAsk();
@@ -7140,6 +7146,7 @@ function render(){
   renderSignins();
   renderDigest(); if(S.view==="filings") dgPrefetch();
   pbQueue();   // progress bars: a wait's timer stops when its bar is no longer on the page
+  dlTick();   // a name from a deal tracker link: looked up once its Find by name box is on the page
 }
 function renderDrawer(){
   const root=document.getElementById("drawerRoot"), dr=S.session?S.drawer:null;
@@ -9518,14 +9525,92 @@ function enterView(){
   if(S.view==="screener") enterScreener();
 }
 function route(){
-  const h=location.hash.replace(/^#/,""); let v=VIEWS.includes(h)?h:null;
+  const h=dlRead(location.hash.replace(/^#/,"")); let v=VIEWS.includes(h)?h:null;   // view?find=NAME: the view, the name kept aside
   if(!v){ try{ v=localStorage.getItem(VIEW_KEY); }catch{} }   // no view in the address: open the one used last
   if(h==="ask") S.ask.open=true;   // Ask used to be a view of its own: an old link to it opens the panel
   S.view=VIEWS.includes(v)?v:"filings";   // and an old saved "ask" view falls back to Filings
   try{ localStorage.setItem(VIEW_KEY, S.view); }catch{}
+  dlApply();
   render(); enterView();
 }
 window.addEventListener("hashchange", route);
+
+/* ---------- the team's deal tracker: a link out, and a company opened from a link there ----------
+   The tracker is a separate site with its own logins; this site never stores or sends anything about deals. Two
+   things join them:
+   1. dealDeskUrl (config.js, from the DEAL_DESK_URL setting, as orgName comes from ORG_NAME) is the tracker's
+      address. When it is a plain https address, Corp Dev logins see a "Deal desk" link after the tabs that opens it
+      in a new tab. Nothing else about the tracker is on this site, and nothing is ever asked of it.
+   2. The tracker opens a company here with #statutory?find=NAME, #profile?find=NAME or #combination?find=NAME (NAME
+      percent-encoded; any other parameter is ignored). The name is read once and taken out of the address at once
+      (history.replaceState, so neither the address bar nor the back button keeps it). It is held in memory only,
+      until the login is known if need be, put in that view's Find by name box (Combination: the target's), and
+      looked up as the Find button would. The reader chooses a match: nothing is chosen or run for them, and Ask
+      Claude is told nothing of it. */
+const DL_VIEWS = ["statutory","profile","combination"], DL_MAX_URL = 300, DL_MAX_NAME = 120;
+function dlCleanUrl(v){
+  const s=String(v ?? "").trim();
+  if(!s || s.length>DL_MAX_URL || !/^https:\/\//i.test(s) || /[\s\u0000-\u001f\u007f\\]/.test(s) || /^https:\/\/[^/?#]*@/i.test(s)) return "";
+  let u; try{ u=new URL(s); }catch{ return ""; }
+  return u.protocol==="https:" && u.hostname && !u.username && !u.password && u.href.length<=DL_MAX_URL ? u.href : "";
+}
+const DEAL_DESK = dlCleanUrl(CFG.dealDeskUrl);
+function dlNav(){
+  const nav=document.getElementById("tabs"), a=document.getElementById("dealDesk");
+  if(!DEAL_DESK || !isCorpDev()){ if(a) a.remove(); return; }
+  if(a){ a.removeAttribute("aria-current"); return; }   // never the view that is open
+  nav.insertAdjacentHTML("beforeend", `<a class="out" id="dealDesk" href="${esc(DEAL_DESK)}" target="_blank" rel="noopener noreferrer">Deal desk<span aria-hidden="true"> ↗</span><span class="sr"> (your team's deal tracker, opens in a new tab)</span></a>`);
+}
+/* A name as any typed name is cleaned: control characters and runs of spaces made one space, trimmed, 120 at most. */
+const dlCleanName = v => String(v ?? "").replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g," ").replace(/\s+/g," ").trim().slice(0,DL_MAX_NAME).trim();
+let dlWant=null;    // {view, name}: read from a link, waiting for the login (memory only)
+let dlArmed=null;   // {view, name}: in the box, to be looked up once the box is on the page
+/* The address after the #, as route() reads it. "view?..." with a view this site has: the bare view, the address
+   changed to it, and the name (if any) kept aside. Anything else is returned as it came. */
+function dlRead(h){
+  const i=h.indexOf("?"); if(i<0) return h;
+  const v=h.slice(0,i); if(!VIEWS.includes(v)) return h;   // an unknown view: as any unknown address
+  let name="";
+  for(const part of h.slice(i+1).split("&")){
+    const eq=part.indexOf("="); if((eq<0?part:part.slice(0,eq))!=="find") continue;
+    const raw=eq<0?"":part.slice(eq+1);
+    try{ name=decodeURIComponent(raw); }catch{ name=raw; }   // a bad percent sequence stays as the text it is
+    break;
+  }
+  try{ history.replaceState(history.state, "", location.pathname+location.search+"#"+v); }catch{}
+  name=dlCleanName(name);
+  dlWant=name && DL_VIEWS.includes(v) ? {view:v, name} : null;
+  return v;
+}
+/* Puts a waiting name in its view's box once someone is signed in. Called by route(), before it draws the view. */
+function dlApply(){
+  if(!dlWant || !S.session) return;
+  const w=dlWant; dlWant=null; dlArmed=null;
+  if(w.view!==S.view) return;
+  if(w.view==="combination" && !isCorpDev()) return;   // other logins get the view as they always do, and nothing is kept
+  if(w.view==="statutory") statFind().q=w.name;
+  else if(w.view==="profile"){ S.pf.find.q=w.name; S.pf.fp.find.q=w.name; }   // the full profile's finder and the filings profile's
+  else S.cb.target.find.q=w.name;
+  dlArmed=w;
+}
+/* After each draw: once the view's Find by name box is on the page (the Statutory view's only when its data is set up;
+   the Profile view's once it knows which profile it shows; Combination's once the base is set), run the find, once. */
+function dlTick(){
+  const a=dlArmed; if(!a) return;
+  if(!S.session || S.view!==a.view){ dlArmed=null; return; }
+  const id = a.view==="statutory" ? "st_find" : a.view==="combination" ? "cb_target_find"
+    : (S.pf.status || S.pf.statusErr) ? (pfMode()==="filings" ? "fp_find" : "pf_find") : "";
+  if(!id || !document.getElementById(id)) return;
+  dlArmed=null;
+  setTimeout(()=>{
+    if(!S.session || S.view!==a.view || !document.getElementById(id)) return;
+    if(id==="st_find"){ if(statFind().q===a.name) statLookup(); }
+    else if(id==="fp_find"){ if(S.pf.fp.find.q===a.name) fpLookup(); }
+    else if(id==="pf_find"){ if(S.pf.find.q===a.name) pfLookup(); }
+    else if(S.cb.target.find.q===a.name) cbLookup("target");
+  }, 0);
+}
+dlRead(location.hash.replace(/^#/,""));   // a link that opened the page: out of the address before anything else
 
 /* ---------- events ---------- */
 function setMenu(open){

@@ -19,6 +19,7 @@
 //   SUPABASE_URL              https://<project>.supabase.co
 //   SUPABASE_PUBLISHABLE_KEY  sb_publishable_... (never the secret key: a secret key is refused, not served)
 //   ORG_NAME                  optional: the company name the site shows
+//   DEAL_DESK_URL             optional: https:// address of the team's deal tracker, linked from the nav for Corp Dev
 
 const KEYS_FOR_MS = 3600e3, REFETCH_AFTER_MS = 10e3, SKEW_S = 30;
 
@@ -60,14 +61,22 @@ export function pageSettings(env) {
   let okUrl = "";
   try { const u = new URL(url); if (u.protocol === "https:" && !u.search && !u.hash && !u.username && u.pathname === "/") okUrl = u.origin; } catch { /* not an address */ }
   const secret = /^sb_secret_/.test(key) || /service_role/.test(key);
-  return { supabaseUrl: okUrl, supabaseAnonKey: secret ? "" : key, orgName: String(env.ORG_NAME ?? "").trim().slice(0, 120), secret };
+  return { supabaseUrl: okUrl, supabaseAnonKey: secret ? "" : key, orgName: String(env.ORG_NAME ?? "").trim().slice(0, 120), dealDeskUrl: dealDeskUrl(env.DEAL_DESK_URL), secret };
+}
+/** The deal tracker's address for the page: a plain https:// address of at most 300 characters, with no spaces and
+    no user name or password in it, or "" (the page checks it again and shows no link without one). */
+export function dealDeskUrl(v) {
+  const s = String(v ?? "").trim();
+  if (!s || s.length > 300 || !/^https:\/\//i.test(s) || /[\s\u0000-\u001f\u007f\\]/.test(s) || /^https:\/\/[^/?#]*@/i.test(s)) return "";
+  try { const u = new URL(s); return u.protocol === "https:" && u.hostname && !u.username && !u.password && u.href.length <= 300 ? u.href : ""; }
+  catch { return ""; }
 }
 
 /** The page's settings as a script. JSON with <, >, &, and the two line separators escaped, so no value can end
     the script or start markup, whatever it holds. */
 export function configScript(env) {
   const s = pageSettings(env);
-  const cfg = { supabaseUrl: s.supabaseUrl, supabaseAnonKey: s.supabaseAnonKey, orgName: s.orgName, signOn: "cloudflare", ...(s.secret ? { configProblem: "secret_key" } : {}) };
+  const cfg = { supabaseUrl: s.supabaseUrl, supabaseAnonKey: s.supabaseAnonKey, orgName: s.orgName, dealDeskUrl: s.dealDeskUrl, signOn: "cloudflare", ...(s.secret ? { configProblem: "secret_key" } : {}) };
   const json = JSON.stringify(cfg).replace(/[<>&\u2028\u2029]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
   return `window.SNL_CONFIG = ${json};\n`;
 }
