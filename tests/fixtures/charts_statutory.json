@@ -1,0 +1,52 @@
+{
+  "_about": "Made-up statutory answer for the Charts page tests, in the shape the snl-statutory function's query action answers with: a subject and four peers over five years. Every company, NAIC code and figure is invented. Hand-worked: combined ratio peers 2021 lowest 90, median 100, highest 110 (three peers); 2022 92, 100, 104; 2023 95, 100, 105 with the subject missing; 2024 one peer only (no range); 2025 94, 98, 106. Surplus in 2025: Tarrow 1,234.5M, Calloway Insurance 412.3M, Calloway Home 150M, Nonesuch Casualty 80M, Calloway Coastal n/d.",
+  "query": {
+    "kind": "company",
+    "codes": ["90001", "90002", "90003", "90107", "90201"],
+    "fromYear": 2021,
+    "toYear": 2025,
+    "entities": [
+      {"code": "90001", "name": "Calloway Insurance Co"},
+      {"code": "90002", "name": "Calloway Home Co"},
+      {"code": "90003", "name": "Calloway Coastal Co"},
+      {"code": "90107", "name": "Tarrow Mutual Insurance Co"},
+      {"code": "90201", "name": "Nonesuch Casualty Co"}
+    ],
+    "fields": [
+      {"id": "dpw_by_line", "label": "Direct premiums written by line", "unit": "usd", "by": "line", "mapped": true, "error": null, "rows": [
+        {"code": "90001", "year": 2025, "line": "Homeowners", "state": null, "value": 342100000},
+        {"code": "90107", "year": 2025, "line": "Homeowners", "state": null, "value": 88400000}
+      ]},
+      {"id": "surplus", "label": "Policyholder surplus", "unit": "usd", "by": "year", "mapped": true, "error": null, "rows": [
+        {"code": "90001", "year": 2021, "value": 380000000}, {"code": "90001", "year": 2022, "value": 395000000}, {"code": "90001", "year": 2023, "value": 401000000}, {"code": "90001", "year": 2024, "value": 405000000}, {"code": "90001", "year": 2025, "value": 412300000},
+        {"code": "90002", "year": 2021, "value": 120000000}, {"code": "90002", "year": 2022, "value": 130000000}, {"code": "90002", "year": 2023, "value": 140000000}, {"code": "90002", "year": 2024, "value": 145000000}, {"code": "90002", "year": 2025, "value": 150000000},
+        {"code": "90003", "year": 2021, "value": 40000000}, {"code": "90003", "year": 2022, "value": 42000000}, {"code": "90003", "year": 2024, "value": 45000000}, {"code": "90003", "year": 2025, "value": null},
+        {"code": "90107", "year": 2021, "value": 1100000000}, {"code": "90107", "year": 2022, "value": 1150000000}, {"code": "90107", "year": 2023, "value": 1180000000}, {"code": "90107", "year": 2024, "value": 1200000000}, {"code": "90107", "year": 2025, "value": 1234500000},
+        {"code": "90201", "year": 2021, "value": 70000000}, {"code": "90201", "year": 2022, "value": 72000000}, {"code": "90201", "year": 2023, "value": 75000000}, {"code": "90201", "year": 2024, "value": 78000000}, {"code": "90201", "year": 2025, "value": 80000000}
+      ]},
+      {"id": "loss_ratio", "label": "Loss ratio", "unit": "pct", "by": "year", "mapped": true, "error": null, "rows": [
+        {"code": "90001", "year": 2025, "value": 60.5}, {"code": "90002", "year": 2025, "value": 64}, {"code": "90003", "year": 2025, "value": 58}, {"code": "90107", "year": 2025, "value": 71.2}, {"code": "90201", "year": 2025, "value": 66}
+      ]},
+      {"id": "expense_ratio", "label": "Expense ratio", "unit": "pct", "by": "year", "mapped": false, "error": null, "rows": []},
+      {"id": "net_income", "label": "Net income", "unit": "usd", "by": "year", "mapped": true, "error": "Snowflake couldn't read this figure. Check its column in Field set-up.", "rows": []},
+      {"id": "npe", "label": "Net premiums earned", "unit": "usd", "by": "year", "mapped": true, "error": null, "rows": []},
+      {"id": "rbc_ratio", "label": "Risk-based capital ratio", "unit": "pct", "by": "year", "mapped": true, "error": null, "rows": [
+        {"code": "90001", "year": 2025, "value": null}, {"code": "90107", "year": 2025, "value": null}
+      ]},
+      {"id": "combined_ratio", "label": "Combined ratio", "unit": "pct", "by": "year", "mapped": true, "error": null, "rows": [
+        {"code": "90001", "year": 2021, "value": 95}, {"code": "90002", "year": 2021, "value": 100}, {"code": "90003", "year": 2021, "value": 90}, {"code": "90107", "year": 2021, "value": 110},
+        {"code": "90001", "year": 2022, "value": 97}, {"code": "90002", "year": 2022, "value": 102}, {"code": "90003", "year": 2022, "value": 92}, {"code": "90107", "year": 2022, "value": 104}, {"code": "90201", "year": 2022, "value": 98},
+        {"code": "90002", "year": 2023, "value": 101}, {"code": "90003", "year": 2023, "value": 99}, {"code": "90107", "year": 2023, "value": 105}, {"code": "90201", "year": 2023, "value": 95},
+        {"code": "90001", "year": 2024, "value": 99}, {"code": "90107", "year": 2024, "value": 108},
+        {"code": "90001", "year": 2025, "value": 93}, {"code": "90002", "year": 2025, "value": 96}, {"code": "90003", "year": 2025, "value": 94}, {"code": "90107", "year": 2025, "value": 106}, {"code": "90201", "year": 2025, "value": 100}
+      ]}
+    ],
+    "loaded": [],
+    "truncated": false,
+    "source": "S&P Global Market Intelligence statutory data",
+    "fetchedAt": "2026-11-12T10:00:00Z",
+    "fromStore": false,
+    "saved": true,
+    "pending": 0
+  }
+}
