@@ -70,6 +70,7 @@
  "functions/watchflag_test.ts": 1,
  "scripts/cfsignon_logins.test.mjs": 2,
  "scripts/companies.test.mjs": 1,
+ "scripts/deallink.test.mjs": 1,
  "scripts/followups.test.mjs": 1,
  "scripts/logins.test.mjs": 2,
  "scripts/orgname.test.mjs": 1,
@@ -87,6 +88,7 @@
  "web/combopie.test.cjs": 50,
  "web/compare.test.cjs": 61,
  "web/connection.test.cjs": 11,
+ "web/deallink.test.cjs": 30,
  "web/deck.test.cjs": 1,
  "web/deckfilings.test.cjs": 1,
  "web/deckfilings_page.test.cjs": 38,
@@ -140,5 +142,6 @@
  "web/viewfilters_snapshot.test.cjs": 19,
  "web/watchflag.test.cjs": 14,
  "web/watchlist.test.cjs": 22,
- "worker/cfsignon.test.mjs": 1
+ "worker/cfsignon.test.mjs": 1,
+ "worker/deallink.test.mjs": 1
 }

@@ -135,7 +135,7 @@ ok("without the static files attached: a plain page, not a crash", noAssets.stat
 // ---- /config.js
 const cfg = await go("/config.js", { tok: good });
 const run = (src) => { const w = {}; new Function("window", src)(w); return w.SNL_CONFIG; };
-ok("/config.js: written from the Worker's settings, with the Cloudflare sign-on marker", cfg.status === 200 && JSON.stringify(run(cfg.text)) === JSON.stringify({ supabaseUrl: SB, supabaseAnonKey: "sb_publishable_made_up", orgName: "Calloway Group", signOn: "cloudflare" }) && assetCalls.length === 1, cfg.text);
+ok("/config.js: written from the Worker's settings, with the Cloudflare sign-on marker", cfg.status === 200 && JSON.stringify(run(cfg.text)) === JSON.stringify({ supabaseUrl: SB, supabaseAnonKey: "sb_publishable_made_up", orgName: "Calloway Group", dealDeskUrl: "", signOn: "cloudflare" }) && assetCalls.length === 1, cfg.text);
 ok("/config.js: a script, never cached", cfg.h("content-type") === "application/javascript; charset=utf-8" && cfg.h("cache-control") === "no-store");
 const hostile = configScript({ SUPABASE_URL: SB, SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_x"};alert(1);//', ORG_NAME: '</script><script>alert(1)</script>\u2028x"\\' });
 ok("/config.js: hostile values can't break out of the string or the script", !hostile.includes("</script") && !hostile.includes("<") && !/\u2028/.test(hostile) && run(hostile).orgName === '</script><script>alert(1)</script>\u2028x"\\' && run(hostile).supabaseAnonKey === 'sb_publishable_x"};alert(1);//' && hostile.split("\n").filter(Boolean).length === 1, hostile);
@@ -143,7 +143,7 @@ ok("/config.js: the address is trimmed to the project's own (as the GitHub workf
 ok("/config.js: an address that isn't plain https is left blank", ["http://a.supabase.co", "javascript:alert(1)", "https://a.supabase.co/x", "https://a.supabase.co/?x=1", "https://u:p@a.supabase.co", "not a url"].every((u) => run(configScript({ SUPABASE_URL: u })).supabaseUrl === ""));
 const secret = run(configScript({ SUPABASE_URL: SB, SUPABASE_PUBLISHABLE_KEY: "sb_secret_made_up" }));
 ok("/config.js: a secret key set by mistake is never served, and the page is told why", secret.supabaseAnonKey === "" && secret.configProblem === "secret_key");
-ok("/config.js: missing settings give blanks, with the marker still there", JSON.stringify(run(configScript({}))) === JSON.stringify({ supabaseUrl: "", supabaseAnonKey: "", orgName: "", signOn: "cloudflare" }));
+ok("/config.js: missing settings give blanks, with the marker still there", JSON.stringify(run(configScript({}))) === JSON.stringify({ supabaseUrl: "", supabaseAnonKey: "", orgName: "", dealDeskUrl: "", signOn: "cloudflare" }));
 
 // ---- /auth/session
 calls.length = 0;
