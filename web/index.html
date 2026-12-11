@@ -867,6 +867,37 @@ textarea.code{font-family:Consolas,Menlo,monospace;font-size:12px;min-height:220
 .tcopen{display:inline-flex;gap:4px;flex-wrap:nowrap}
 @media (max-width:700px){.tcpicks{grid-template-columns:minmax(0,1fr)}}
 @media print{.tctbl tr.tcon td,.tctbl tr.tcmem td{background:none}}
+/* Charts for peer comparisons (Statutory, the Screener's results, Top carriers): ranking, trend against the peer range, scatter */
+.chsec{display:flex;flex-direction:column;gap:18px;min-width:0}
+.chctl{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;min-width:0}
+.chpick{display:inline-flex;align-items:center;gap:6px;font-size:13px;min-width:0;max-width:100%}
+.chpick select{width:auto;max-width:min(280px,100%);min-width:0}
+.chbox{position:relative;min-width:0}
+.chsvg{display:block;width:100%;height:auto;max-width:100%}
+.chsvg text{font-family:var(--font);font-size:12px;fill:var(--muted)}
+.chsvg text.chname,.chsvg text.chval,.chsvg text.chlab{fill:var(--ink)}
+.chsvg text.chsub,.chsvg text.chaxt,.chsvg text.chsel{font-weight:bold;fill:var(--ink)}
+.chsvg text.chmedt{font-style:italic;fill:#4D4D4D}
+.chsvg text.chhov{font-weight:bold;fill:var(--ink);paint-order:stroke;stroke:#FFFFFF;stroke-width:3px;pointer-events:none}
+.chsvg .ax{stroke:var(--grid);stroke-width:1}
+.chsvg .ax0{stroke:var(--ink);stroke-width:1}
+.chsvg .chrow{stroke:#ECEDF3;stroke-width:1}
+.chsvg .chband{fill:#D3D6E3;stroke:none}
+.chsvg .chmed{fill:none;stroke:#4D4D4D;stroke-width:1.4;stroke-dasharray:5 3}
+.chsvg .chsubln{fill:none;stroke:#262166;stroke-width:2.6;stroke-linejoin:round}
+.chsvg .chpeerln{fill:none;stroke:#00539E;stroke-width:1;stroke-opacity:.45}
+.chsvg .chmedln{stroke:#4D4D4D;stroke-width:1.2;stroke-dasharray:6 4}
+.chsvg .chring{fill:none;stroke:var(--magenta);stroke-width:2.5}
+.chsvg .chpt{cursor:pointer;outline:none}
+.chsvg .chpt:focus-visible .chmk,.chsvg .chpt:hover .chmk{stroke:var(--magenta);stroke-width:3}
+.chsvg.chdense .chpt .chmk{fill-opacity:.6}
+.chkey{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--muted);margin:0}
+.chkey span{display:inline-flex;align-items:center;gap:6px}
+.chkey svg{flex:none}
+.chnd{margin:0;padding-left:18px;font-size:12px}
+.sctbl tbody tr[data-code]{cursor:pointer}
+.sctbl tr.chon td{background:var(--alt);box-shadow:inset 0 2px 0 var(--magenta),inset 0 -2px 0 var(--magenta)}
+@media print{.chblk [data-act="ch-png"]{display:none}.sctbl tr.chon td{background:none}}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
@@ -3329,6 +3360,7 @@ function statResultsHTML(){
   if(!st.busy && isNum(res.pending) && +res.pending>0) h+=statPendingHTML(res.stalled||{why:"stuck", figs:statFigs(res)}, "statPending", "stat-carry", "they show as not fetched below");
   if(res.truncated) h+=`<div class="banner" id="statTruncated" role="alert"><span><b>These figures are incomplete.</b> Snowflake returned more rows than one request allows. Use fewer codes or fewer years.</span></div>`;
   h+=fields.length ? fields.map(f=>statBlockHTML(res, f)).join("") : `<div class="empty"><p>No figures came back for these codes and years. That doesn't prove there are none.</p></div>`;
+  h+=stChartsHTML(res);   // Charts: ranking, trend against the peer range, scatter (the Charts block)
   // loadedBy "schema": each entry is a part (schema) of S&P's database and the date S&P last updated it
   h+=`<p class="source" id="statSource">${loaded.map(l=>`${res.loadedBy==="schema"?`S&amp;P last updated the ${esc(l.view)} part of its database on`:`S&amp;P last loaded ${esc(l.view)} on`} ${fmtAt(l.at)!=="n/d"?fmtAt(l.at):esc(blank(l.at)?"n/d":l.at)}.`).join(" ")} Source: ${esc(res.source||"S&P Global Market Intelligence statutory data")}, fetched ${fmtAt(res.fetchedAt)}. US dollars are shown in $M.</p>`;
   return h;
@@ -9301,7 +9333,7 @@ function scTableHTML(res){
     const name=blank(r.name)?`NAIC ${r.code}`:r.name;
     const g=grp ? (r.groupCode ? `<span class="t2 scgrp">NAIC group ${esc(r.groupCode)}${r.groupName?` · ${esc(r.groupName)}`:""}</span>` : `<span class="t2 scgrp">No NAIC group</span>`) : "";
     const open=`<span class="scopen"><button type="button" class="btn sm" data-act="sc-open" data-to="statutory" data-code="${esc(r.code)}" data-name="${esc(r.name||"")}" aria-label="Open ${esc(name)} in Statutory">Statutory</button><button type="button" class="btn sm" data-act="sc-open" data-to="profile" data-code="${esc(r.code)}" data-name="${esc(r.name||"")}" aria-label="Open ${esc(name)} in Profile">Profile</button><button type="button" class="btn sm" data-act="sc-open" data-to="combination" data-code="${esc(r.code)}" data-name="${esc(r.name||"")}" aria-label="Use ${esc(name)} as the Combination target">As target</button></span>`;
-    return `<tr data-code="${esc(r.code)}"><td><span class="t1">${esc(name)}</span>${g}</td><td class="num">${esc(r.code)}</td>${cols.map(c=>`<td class="num" data-c="${esc(c.id)}">${esc(scVal(c.unit, r[c.id]))}</td>`).join("")}<td>${open}</td></tr>`;
+    return `<tr data-code="${esc(r.code)}"${scChSelAttr(r.code)}><td><span class="t1">${esc(name)}</span>${g}</td><td class="num">${esc(r.code)}</td>${cols.map(c=>`<td class="num" data-c="${esc(c.id)}">${esc(scVal(c.unit, r[c.id]))}</td>`).join("")}<td>${open}</td></tr>`;
   }).join("");
   return `<div class="tbl-wrap" data-keep id="scWrap"><table class="cbtbl sctbl" id="scTable"><thead>${head}</thead><tbody>${body}</tbody></table></div>`;
 }
@@ -9329,7 +9361,7 @@ function scResultsHTML(){
   h+=`<div class="blk-h"><p class="t2" id="scShown" style="flex:1 1 300px;margin:0">${esc(scShownText(res, run))}</p>${exp}</div>`;
   const v=sc.view, resorted=v && !(v.k===run.req.sort.by && (v.d>0?"asc":"desc")===run.req.sort.dir);
   if(res.cut) h+=`<div class="info" id="scCut" role="status"><span>The list was cut at ${count(res.rows.length)} companies, so sorting the table only reorders these ${count(res.rows.length)}, not all ${count(res.total)} that match.${resorted?` To see the first ${count(res.rows.length)} of all ${count(res.total)} sorted by ${esc(scSortWords(v.k, v.d>0?"asc":"desc"))}, run it again.`:""}</span>${resorted?`<button type="button" class="btn sm" id="scAgain" data-act="sc-again">Run again sorted this way</button>`:""}</div>`;
-  h+=scTableHTML(res)+scNotesHTML(res);
+  h+=scChartsHTML(res)+scTableHTML(res)+scNotesHTML(res);
   return h;
 }
 function scNotesHTML(res){
@@ -9562,6 +9594,503 @@ document.addEventListener("keydown", e=>{   // Ctrl+Enter (or Cmd+Enter) in the 
   e.preventDefault(); scFillGo();
 });
 
+/* ---------- Charts: what every hand-drawn chart shares, and the charts for peer comparisons ----------
+   The helpers were pulled out of Top carriers (Analytics), whose line chart now draws with them: "nice" ticks and the
+   scale, marker shapes in the page's own colours, labels kept apart, number formats and the small panel on hover, focus
+   or a tap. On them the Statutory view and the Screener's results draw three charts for comparing peers: a ranking
+   (one dot a company on one shared axis), a trend against the peers' range, and a scatter of two figures; Top carriers
+   adds a scatter of its own. Every chart is inline SVG drawn from figures already on the page: no request, nothing kept
+   in browser storage, nothing sent, and Ask Claude is told nothing new. Each has a title and a description, marks that
+   can be reached from the keyboard, a short note saying what it shows and how many companies are in it, the same
+   figures as a text table, and Download chart: a PNG drawn from the SVG in this browser, with the title, year and
+   source in the picture (the SVG itself when the PNG can't be drawn). The reader's choices for each chart live in the
+   view's own state (S.st.ch, S.sc.ch), so they go with it on sign-out. */
+const CH_INK = "#262166", CH_PEER = "#00539E", CH_MEDC = "#4D4D4D";
+/* Ratios where lower is better: a ranking of these puts the best (lowest) first. */
+const CH_LOWER = new Set(["loss_ratio","loss_lae_ratio","expense_ratio","combined_ratio","commission_ratio","pyd","pyd_two_year"]);
+/* Ticks a quarter of the range apart, rounded to 1, 2, 2.5 or 5 of a power of ten. */
+function chTicks(lo, hi){
+  if(!(hi>lo)) hi=lo+1;
+  const raw=(hi-lo)/4, mag=Math.pow(10, Math.floor(Math.log10(raw))), step=[1,2,2.5,5,10].map(x=>x*mag).find(x=>x>=raw-1e-12);
+  const a=Math.floor(lo/step+1e-9)*step, b=Math.ceil(hi/step-1e-9)*step, out=[];
+  for(let v=a; v<=b+step/2; v+=step) out.push(Math.round(v/step)*step);
+  return out;
+}
+/* Ticks on a log scale (figures above zero): powers of ten around lo and hi, with 2 and 5 between when there are few. */
+function chLogTicks(lo, hi){
+  const a=Math.floor(Math.log10(lo)+1e-9), b=Math.max(a+1, Math.ceil(Math.log10(hi)-1e-9)), out=[];
+  for(let e=a; e<=b; e++){ out.push(Math.pow(10,e)); if(b-a<3 && e<b) out.push(2*Math.pow(10,e), 5*Math.pow(10,e)); }
+  return out;
+}
+const chDecade = t => Math.abs(Math.log10(t)-Math.round(Math.log10(t)))<1e-9;
+/* A scale from figures to the page between p0 and p1. Linear from zero for dollars and shares (zero: true), and for a
+   ratio whose figures reach near zero; otherwise a ratio's axis is fitted to its figures and the note says where it
+   starts. log: a log scale, for figures above zero only. */
+function chScale(vals, o){
+  if(o.log){ const t=chLogTicks(Math.min(...vals), Math.max(...vals)), a=Math.log10(t[0]), b=Math.log10(t[t.length-1]);
+    return {ticks:t, log:true, start:t[0], at:v=>o.p0+(Math.log10(v)-a)/(b-a)*(o.p1-o.p0)}; }
+  let lo=Math.min(...vals), hi=Math.max(...vals);
+  if(o.zero || lo<=0 || hi<=0 || lo<0.35*hi){ lo=Math.min(0,lo); hi=Math.max(0,hi); }
+  else{ const pad=(hi-lo)*0.05 || hi*0.05; lo-=pad; hi+=pad; }
+  const t=chTicks(lo, hi), a=t[0], b=t[t.length-1];
+  return {ticks:t, log:false, start:a, at:v=>o.p0+(v-a)/(b-a)*(o.p1-o.p0)};
+}
+/* Dollars and shares start at zero on a linear axis; a ratio may start elsewhere. */
+const chZero = (id, unit) => unit==="usd" || /share|focus/.test(String(id));
+/* What the reader should know about an axis: where it starts when not at zero, or that it is a log scale. */
+function chAxisNote(sc, unit, label){
+  if(sc.log) return `${label} is on a log scale: each gridline marked with a power of ten is ten times the one before.`;
+  return sc.start>0 ? `${label}: the axis starts at ${chFmt(unit, sc.start)}, not zero.` : "";
+}
+const chFmt = (unit, v) => unit==="usd" ? usdM(v) : pct(v);
+const chMedian = a => { const v=[...a].sort((x,y)=>x-y), n=v.length; return n ? (n%2 ? v[(n-1)/2] : (v[n/2-1]+v[n/2])/2) : null; };
+const chShort = (s, max) => s.length>max ? s.slice(0,max-1)+"…" : s;
+/* The marker shapes: circle, ring, square, triangle, upside-down triangle, diamond. */
+function chMark(mark, x, y, s, color, cls){
+  const f=n=>n.toFixed(1);
+  if(mark==="circle") return `<circle class="${cls}" cx="${f(x)}" cy="${f(y)}" r="${s}" fill="${color}" stroke="${color}"></circle>`;
+  if(mark==="ring") return `<circle class="${cls}" cx="${f(x)}" cy="${f(y)}" r="${s}" fill="#FFFFFF" stroke="${color}" stroke-width="2"></circle>`;
+  if(mark==="square") return `<rect class="${cls}" x="${f(x-s)}" y="${f(y-s)}" width="${2*s}" height="${2*s}" fill="${color}" stroke="${color}"></rect>`;
+  const d = mark==="triangle" ? `M${f(x)} ${f(y-s*1.25)}L${f(x+s*1.15)} ${f(y+s*0.85)}L${f(x-s*1.15)} ${f(y+s*0.85)}Z`
+    : mark==="tdown" ? `M${f(x)} ${f(y+s*1.25)}L${f(x+s*1.15)} ${f(y-s*0.85)}L${f(x-s*1.15)} ${f(y-s*0.85)}Z`
+    : `M${f(x)} ${f(y-s*1.35)}L${f(x+s*1.35)} ${f(y)}L${f(x)} ${f(y+s*1.35)}L${f(x-s*1.35)} ${f(y)}Z`;
+  return `<path class="${cls}" d="${d}" fill="${color}" stroke="${color}"></path>`;
+}
+/* Labels down the side of a chart kept apart: top to bottom, each at least gap below the one above, then all moved up
+   if the last one runs past max. */
+function chSpread(labels, gap, max){
+  labels.sort((a,b)=>a.y-b.y);
+  for(let i=1;i<labels.length;i++) if(labels[i].y-labels[i-1].y<gap) labels[i].y=labels[i-1].y+gap;
+  const over=labels.length ? labels[labels.length-1].y-max : 0; if(over>0) labels.forEach(l=>{ l.y-=over; });
+  return labels;
+}
+/* The small panel beside a mark (or the pointer), kept inside the chart's box. */
+function chTipPlace(tip, box, el, ev){
+  const G=box.getBoundingClientRect(), r=el.getBoundingClientRect(), tw=tip.offsetWidth, th=tip.offsetHeight, mouse=ev&&isNum(ev.clientX);
+  const ax=mouse?ev.clientX:r.left+r.width/2, ay=mouse?ev.clientY:r.top+r.height/2;
+  let x=ax-G.left+14, y=ay-G.top+14;
+  if(x+tw>G.width) x=Math.max(0, ax-G.left-tw-14);
+  if(x+tw>G.width) x=Math.max(0, G.width-tw);
+  if(y+th>G.height) y=Math.max(0, ay-G.top-th-14);
+  tip.style.left=x+"px"; tip.style.top=y+"px";
+}
+/* A line through the figures in order, lifted where one is missing so a gap is never bridged. */
+function chPathD(vals, x, y){ let d="", pen=false; vals.forEach((v,i)=>{ if(v===null){ pen=false; return; } d+=`${pen?"L":"M"}${x(i).toFixed(1)} ${y(v).toFixed(1)}`; pen=true; }); return d; }
+let CH_VM = {};   // each chart as last drawn, by its id: the words for each mark's panel, its title and file name (this page's memory only)
+const CH_FAIL = {};   // charts whose PNG couldn't be drawn in this browser: they offer the SVG
+/* One mark the keyboard can reach: o {k, x, y, mark, s, color, say, tab, cls, data}. */
+const chPt = (id, i, o) => `<g class="chpt${o.cls?" "+o.cls:""}" id="${id}P${i}" tabindex="${o.tab===undefined?0:o.tab}" role="graphics-symbol" data-ch="${id}" data-i="${i}"${o.k!==undefined?` data-k="${esc(o.k)}"`:""} data-x="${o.x.toFixed(1)}" data-y="${o.y.toFixed(1)}" aria-label="${esc(o.say)}"${o.data||""}>${chMark(o.mark, o.x, o.y, o.s, o.color, "chmk")}</g>`;
+const chSvgOpen = (id, W, H, title, desc, cls) => `<svg class="chsvg${cls?" "+cls:""}" id="${id}Svg" viewBox="0 0 ${W} ${H}" role="group" aria-labelledby="${id}SvgT" aria-describedby="${id}SvgD"><title id="${id}SvgT">${esc(title)}</title><desc id="${id}SvgD">${esc(desc)}</desc>`;
+const chKeyMark = (mark, color) => `<svg width="16" height="14" viewBox="0 0 16 14" aria-hidden="true" focusable="false">${chMark(mark, 8, 7, mark==="diamond"?4.4:4.6, color, "")}</svg>`;
+const CH_KEY_BAND = `<svg width="22" height="12" viewBox="0 0 22 12" aria-hidden="true" focusable="false"><rect x="1" y="1" width="20" height="10" fill="#D3D6E3"></rect></svg>`;
+const CH_KEY_MED = `<svg width="22" height="12" viewBox="0 0 22 12" aria-hidden="true" focusable="false"><line x1="1" y1="6" x2="21" y2="6" stroke="${CH_MEDC}" stroke-width="1.4" stroke-dasharray="5 3"></line></svg>`;
+/* A choice above a chart: a list (opts [[value, label]]) or a tick box, bound to a path in S. */
+const chSelectHTML = (id, path, label, opts, cur) => `<label class="chpick"><span class="t2">${esc(label)}</span><select id="${id}" data-chset="${path}">${opts.map(([v,l])=>`<option value="${esc(v)}" ${String(cur)===String(v)?"selected":""}>${esc(l)}</option>`).join("")}</select></label>`;
+const chCheckHTML = (id, path, label, on) => `<label class="tcrad"><input type="checkbox" id="${id}" data-chset="${path}" ${on?"checked":""}> ${esc(label)}</label>`;
+/* The same figures as text: cols [label, numeric?], rows of cells (the first cell text, the rest figures). */
+function chTableHTML(id, caption, cols, rows, summary){
+  return `<details class="snsum" id="${id}Fig"><summary>${esc(summary)}</summary><div class="tbl-wrap" data-keep id="${id}FigWrap"><table class="cbtbl" id="${id}Tbl"><caption class="sr">${esc(caption)}</caption>
+    <thead><tr>${cols.map(([l,num])=>`<th class="${num?"num":""}">${esc(l)}</th>`).join("")}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map((c,j)=>`<td class="${cols[j]&&cols[j][1]?"num":""}">${esc(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div></details>`;
+}
+/* One chart's block: heading and Download chart, the choices, the chart with its panel, the note and the text table. */
+function chBlockHTML(id, o){
+  const fail=CH_FAIL[id] && o.svg ? `<div class="banner" id="${id}Fail" role="alert" tabindex="-1"><span><b>This browser couldn't draw the chart as a picture.</b> Download it as an SVG instead: it opens in a web browser and in most slide and drawing programs.</span><button type="button" class="btn sm" data-act="ch-svg" data-ch="${id}">Download SVG</button></div>` : "";
+  return `<section class="snblk chblk" id="${id}" aria-labelledby="${id}H"><div class="blk-h"><h3 id="${id}H">${esc(o.h)}</h3>${o.svg?`<button type="button" class="btn sm" id="${id}Png" data-act="ch-png" data-ch="${id}">Download chart</button>`:""}</div>
+    ${o.ctl?`<div class="chctl" id="${id}Ctl">${o.ctl}</div>`:""}${fail}
+    ${o.svg?`<div class="chbox" id="${id}Box">${o.svg}<div class="cbmtip" id="${id}Tip" aria-hidden="true" hidden></div></div>`:""}${o.key||""}
+    <p class="t2 chnote" id="${id}Note">${o.note}</p>${o.after||""}${o.table||""}</section>`;
+}
+/* ----- the three charts ----- */
+/* Ranking: one dot a company on one shared axis, in the order given, each labelled with its name and figure; the
+   subject a diamond with its name in bold. o: {items:[{k, name, v, subject, sel}], unit, zero, title, desc, tip(it, i)} */
+function chRankSVG(id, o){
+  const nar=snapNarrow(), W=nar?360:1240, L=nar?118:300, R=nar?54:90, T=12, rowH=nar?28:26, B=30, n=o.items.length, H=T+n*rowH+B, f=v=>v.toFixed(1);
+  const sx=chScale(o.items.map(x=>x.v), {zero:o.zero, p0:L, p1:W-R}), tips=[], max=nar?16:40;
+  let g="";
+  sx.ticks.forEach((t,j)=>{ const x=f(sx.at(t)); g+=`<line class="${t===0?"ax0":"ax"}" x1="${x}" x2="${x}" y1="${T}" y2="${H-B}"></line>`; if(!nar || sx.ticks.length<=4 || j%2===0) g+=`<text x="${x}" y="${H-B+16}" text-anchor="middle">${esc(chFmt(o.unit,t))}</text>`; });
+  o.items.forEach((it,i)=>{
+    const y=T+i*rowH+rowH/2, x=sx.at(it.v), val=chFmt(o.unit,it.v), right=x+10+val.length*6.6<=W-2;
+    g+=`<line class="chrow" x1="${L}" x2="${W-R}" y1="${y}" y2="${y}"></line><text class="chname${it.subject?" chsub":""}" x="${L-8}" y="${y+4}" text-anchor="end">${esc(chShort(it.name, max))}</text>`;
+    if(it.sel) g+=`<circle class="chring" cx="${f(x)}" cy="${f(y)}" r="9"></circle>`;
+    g+=chPt(id, i, {k:it.k, x, y, mark:it.subject?"diamond":"circle", s:it.subject?(nar?5.5:6):(nar?4.5:5), color:it.subject?CH_INK:CH_PEER, cls:it.sel?"chon":"", say:`${it.name}${it.subject?" (subject)":""}: ${val}, ${i+1} of ${n}`});
+    g+=`<text class="chval${it.subject?" chsub":""}" x="${f(right?x+10:x-10)}" y="${y+4}" text-anchor="${right?"start":"end"}">${esc(val)}</text>`;
+    tips.push({head:it.name+(it.subject?" (subject)":""), lines:[o.tip(it, i), `${i+1} of ${n} on this chart`]});
+  });
+  return {svg:chSvgOpen(id, W, H, o.title, o.desc)+g+`</svg>`, tips, order:o.items.map((_,i)=>i), sx};
+}
+/* Trend: the subject's line over the years in front of the peers' range, lowest to highest each year (shaded), and the
+   peers' median (dashed). A year with fewer than two peer figures has no range or median, and no line is drawn across
+   a missing year. all: every peer's own line, faint. o: {years, unit, zero, subject:{name, vals}, peers:[{name, vals}], all, title, desc, label} */
+function chTrendSVG(id, o){
+  const nar=snapNarrow(), W=nar?360:1240, H=nar?250:340, L=nar?54:70, R=nar?14:200, T=14, B=28, n=o.years.length, f=v=>v.toFixed(1);
+  const stats=o.years.map((yr,i)=>{ const v=o.peers.map(p=>p.vals[i]).filter(x=>x!==null).sort((a,b)=>a-b);
+    return v.length>=2 ? {year:yr, n:v.length, lo:v[0], hi:v[v.length-1], med:chMedian(v)} : {year:yr, n:v.length, lo:null, hi:null, med:null}; });
+  const vals=[...o.subject.vals, ...o.peers.flatMap(p=>p.vals)].filter(x=>x!==null);
+  if(!vals.length) return null;
+  const sy=chScale(vals, {zero:o.zero, p0:H-B, p1:T}), y=v=>sy.at(v), x=i=>n<2?(L+W-R)/2:L+i*(W-L-R)/(n-1), tips=[];
+  let g="";
+  for(const t of sy.ticks) g+=`<line class="${t===0?"ax0":"ax"}" x1="${L}" x2="${W-R}" y1="${f(y(t))}" y2="${f(y(t))}"></line><text x="${L-6}" y="${f(y(t)+4)}" text-anchor="end">${esc(chFmt(o.unit,t))}</text>`;
+  const step=nar&&n>6?2:1;
+  o.years.forEach((yr,i)=>{ if(i%step===0 || i===n-1) g+=`<text x="${f(x(i))}" y="${H-8}" text-anchor="middle">${yr}</text>`; });
+  const runs=[]; let cur=null;
+  stats.forEach((s,i)=>{ if(s.lo===null){ cur=null; return; } if(!cur){ cur=[]; runs.push(cur); } cur.push(i); });
+  for(const r of runs){
+    const a=o.years[r[0]], b=o.years[r[r.length-1]];
+    if(r.length>1){
+      const top=r.map(i=>`${f(x(i))} ${f(y(stats[i].hi))}`), bot=[...r].reverse().map(i=>`${f(x(i))} ${f(y(stats[i].lo))}`);
+      g+=`<path class="chband" data-from="${a}" data-to="${b}" d="M${top.join("L")}L${bot.join("L")}Z"></path>`;
+      g+=`<path class="chmed" data-from="${a}" data-to="${b}" d="M${r.map(i=>`${f(x(i))} ${f(y(stats[i].med))}`).join("L")}"></path>`;
+    } else {   // a year on its own: a short bar for the range and a tick for the median
+      const i=r[0], w=nar?4:6;
+      g+=`<rect class="chband" data-from="${a}" data-to="${a}" x="${f(x(i)-w)}" y="${f(y(stats[i].hi))}" width="${2*w}" height="${f(Math.max(1, y(stats[i].lo)-y(stats[i].hi)))}"></rect>`;
+      g+=`<path class="chmed" data-from="${a}" data-to="${a}" d="M${f(x(i)-w-4)} ${f(y(stats[i].med))}L${f(x(i)+w+4)} ${f(y(stats[i].med))}"></path>`;
+    }
+  }
+  if(o.all) o.peers.forEach(p=>{ const d=chPathD(p.vals, x, y); if(d) g+=`<path class="chpeerln" d="${d}"></path>`; });
+  stats.forEach((s,i)=>{ if(s.med===null) return;
+    const say=`Peers, ${s.year}: lowest ${chFmt(o.unit,s.lo)}, median ${chFmt(o.unit,s.med)}, highest ${chFmt(o.unit,s.hi)}, ${plural(s.n,"peer")} with a figure`;
+    g+=chPt(id, tips.length, {x:x(i), y:y(s.med), mark:"ring", s:nar?2.6:3, color:CH_MEDC, cls:"chmedpt", say, data:` data-year="${s.year}" data-lo="${s.lo}" data-med="${s.med}" data-hi="${s.hi}" data-n="${s.n}"`});
+    tips.push({head:`Peers, ${s.year}`, lines:[`Lowest: ${chFmt(o.unit,s.lo)}`, `Median: ${chFmt(o.unit,s.med)}`, `Highest: ${chFmt(o.unit,s.hi)}`, `${plural(s.n,"peer")} with a figure`]}); });
+  const d=chPathD(o.subject.vals, x, y); if(d) g+=`<path class="chsubln" d="${d}"></path>`;
+  o.subject.vals.forEach((v,i)=>{ if(v===null) return;
+    g+=chPt(id, tips.length, {x:x(i), y:y(v), mark:"diamond", s:nar?4.5:5, color:CH_INK, cls:"chsubpt", say:`${o.subject.name} (subject), ${o.years[i]}: ${chFmt(o.unit,v)}`, data:` data-year="${o.years[i]}"`});
+    tips.push({head:`${o.subject.name} (subject)`, lines:[`${o.label}, ${o.years[i]}: ${chFmt(o.unit,v)}`]}); });
+  if(!nar){   // labelled at the right, not in a legend
+    const labels=[], lastS=o.subject.vals.map(v=>v!==null).lastIndexOf(true), lastB=runs.length ? runs[runs.length-1][runs[runs.length-1].length-1] : -1;
+    if(lastS>=0) labels.push({y:y(o.subject.vals[lastS])+4, x:x(lastS)+10, t:chShort(o.subject.name, 26), cls:"chlab chsub"});
+    if(lastB>=0){ labels.push({y:y(stats[lastB].hi)+4, x:x(lastB)+10, t:"Peer range (lowest to highest)", cls:"chlab"}); labels.push({y:y(stats[lastB].med)+4, x:x(lastB)+10, t:"Peer median", cls:"chmedt"}); }
+    chSpread(labels, 14, H-B+4);
+    for(const l of labels) g+=`<text class="${l.cls}" x="${Math.min(l.x, W-R+10).toFixed(1)}" y="${l.y.toFixed(1)}">${esc(l.t)}</text>`;
+  }
+  return {svg:chSvgOpen(id, W, H, o.title, o.desc)+g+`</svg>`, tips, order:tips.map((_,i)=>i), stats, sy};
+}
+/* Scatter: two figures, one dot a company; dashed lines at the medians. labels "all" names every dot (a few
+   companies), "hover" only the one hovered, focused, tapped or selected (hundreds); rove: one tab stop, arrow keys
+   move between dots. o: {pts:[{k, name, x, y, subject, sel}], ux, uy, lx, ly, zx, zy, logX, logY, medX, medY, medWord, labels, rove, dense, title, desc} */
+function chScatterSVG(id, o){
+  const nar=snapNarrow(), all=o.labels==="all", W=nar?360:1240, H=nar?340:460, L=nar?58:90, R=nar?14:(all?210:170), T=30, B=48, f=v=>v.toFixed(1);
+  const sx=chScale(o.pts.map(p=>p.x), {log:o.logX, zero:o.zx, p0:L, p1:W-R}), sy=chScale(o.pts.map(p=>p.y), {log:o.logY, zero:o.zy, p0:H-B, p1:T});
+  const show=(sc, t, j)=>sc.log ? (!nar || chDecade(t) || sc.ticks.length<=4) : (!nar || sc.ticks.length<=5 || j%2===0);
+  let g="";
+  sx.ticks.forEach((t,j)=>{ const x=f(sx.at(t)); g+=`<line class="${t===0&&!sx.log?"ax0":"ax"}" x1="${x}" x2="${x}" y1="${T}" y2="${H-B}"></line>${show(sx,t,j)?`<text x="${x}" y="${H-B+16}" text-anchor="middle">${esc(chFmt(o.ux,t))}</text>`:""}`; });
+  sy.ticks.forEach((t,j)=>{ const y=sy.at(t); g+=`<line class="${t===0&&!sy.log?"ax0":"ax"}" x1="${L}" x2="${W-R}" y1="${f(y)}" y2="${f(y)}"></line>${show(sy,t,j)?`<text x="${L-6}" y="${f(y+4)}" text-anchor="end">${esc(chFmt(o.uy,t))}</text>`:""}`; });
+  const axt=nar?52:110;
+  g+=`<text class="chaxt" x="${L}" y="${T-14}" text-anchor="start">${esc(chShort(o.ly+(o.logY?", log scale":""), axt))}</text><text class="chaxt" x="${W-R}" y="${H-6}" text-anchor="end">${esc(chShort(o.lx+(o.logX?", log scale":""), axt))}</text>`;
+  if(isNum(o.medX) && (!o.logX || o.medX>0)){ const x=sx.at(o.medX), lab=`${o.medWord}: ${chFmt(o.ux,o.medX)}`, end=x+5+lab.length*6.4>W-2;
+    g+=`<line class="chmedln" data-med="x" data-v="${o.medX}" x1="${f(x)}" x2="${f(x)}" y1="${T}" y2="${H-B}"></line><text class="chmedt" x="${f(end?x-5:x+5)}" y="${T+12}" text-anchor="${end?"end":"start"}">${esc(lab)}</text>`; }
+  if(isNum(o.medY) && (!o.logY || o.medY>0)){ const y=sy.at(o.medY), lab=`${o.medWord}: ${chFmt(o.uy,o.medY)}`;
+    g+=`<line class="chmedln" data-med="y" data-v="${o.medY}" x1="${L}" x2="${W-R}" y1="${f(y)}" y2="${f(y)}"></line><text class="chmedt" x="${nar?f(W-R-4):f(W-R+6)}" y="${f(nar?y-5:y+4)}" text-anchor="${nar?"end":"start"}">${esc(lab)}</text>`; }
+  const P=o.pts.map((p,i)=>({...p, i, px:sx.at(p.x), py:sy.at(p.y)}));
+  const order=[...P].sort((a,b)=>a.px-b.px||b.py-a.py).map(p=>p.i), first=(P.find(p=>p.sel)||P[order[0]]||{}).i;
+  const tips=[];
+  for(const p of [...P.filter(p=>!p.subject&&!p.sel), ...P.filter(p=>p.subject&&!p.sel), ...P.filter(p=>p.sel)]){
+    if(p.sel) g+=`<circle class="chring" cx="${f(p.px)}" cy="${f(p.py)}" r="${nar?8:9}"></circle>`;
+    g+=chPt(id, p.i, {k:p.k, x:p.px, y:p.py, mark:p.subject?"diamond":"circle", s:p.subject?6:(o.dense?3.6:5), color:p.subject?CH_INK:CH_PEER, tab:o.rove?(p.i===first?0:-1):0, cls:p.sel?"chon":"",
+      say:`${p.name}${p.subject?" (subject)":""}: ${o.nx||o.lx} ${chFmt(o.ux,p.x)}, ${o.ny||o.ly} ${chFmt(o.uy,p.y)}`});
+  }
+  P.forEach(p=>{ tips[p.i]={head:p.name+(p.subject?" (subject)":""), lines:[`${o.nx||o.lx}: ${chFmt(o.ux,p.x)}`, `${o.ny||o.ly}: ${chFmt(o.uy,p.y)}`]}; });
+  const placed=[], max=nar?14:30;
+  for(const p of (all ? [...P] : P.filter(p=>p.sel)).sort((a,b)=>a.py-b.py)){
+    const t=chShort(p.name, max), w=t.length*6.6, right=p.px+9+w<=W-2, x0=right?p.px+9:p.px-9-w; let y=p.py+4;
+    for(let k=0;k<8 && placed.some(q=>Math.abs(q.y-y)<13 && q.x0<x0+w && x0<q.x0+q.w);k++) y+=13;
+    placed.push({x0, w, y});
+    g+=`<text class="chlab${p.subject?" chsub":""}${p.sel?" chsel":""}" data-k="${esc(p.k)}" x="${f(right?p.px+9:p.px-9)}" y="${f(y)}" text-anchor="${right?"start":"end"}">${esc(t)}</text>`;
+  }
+  return {svg:chSvgOpen(id, W, H, o.title, o.desc, o.dense?"chdense":"")+g+`</svg>`, tips, order, sx, sy};
+}
+/* ----- the panel on hover, focus or a tap; arrow keys between marks; a chosen mark ----- */
+function chTipShow(el, ev){
+  const id=el.dataset.ch, V=CH_VM[id], tip=document.getElementById(id+"Tip"), box=document.getElementById(id+"Box"); if(!V || !tip || !box) return;
+  const t=V.tips[+el.dataset.i]; if(!t) return;
+  tip.innerHTML=`<b>${esc(t.head)}</b> ${t.lines.map(l=>`<p>${esc(l)}</p>`).join(" ")}`; tip.hidden=false;
+  chTipPlace(tip, box, el, ev);
+  if(V.hover){   // a scatter of many dots names only the one in hand
+    const svg=el.ownerSVGElement; if(!svg) return;
+    svg.querySelectorAll(".chhov").forEach(x=>x.remove());
+    const W=svg.viewBox.baseVal.width, x=+el.dataset.x, y=+el.dataset.y, right=x<W*0.66, lab=document.createElementNS("http://www.w3.org/2000/svg","text");
+    lab.setAttribute("class","chhov"); lab.setAttribute("x",(right?x+9:x-9).toFixed(1)); lab.setAttribute("y",(y-8).toFixed(1)); lab.setAttribute("text-anchor", right?"start":"end");
+    lab.textContent=t.head; svg.appendChild(lab);
+  }
+}
+function chTipHide(id){ const tip=document.getElementById(id+"Tip"); if(tip) tip.hidden=true; document.querySelectorAll(`#${id}Svg .chhov`).forEach(x=>x.remove()); }
+const chPtOf = e => e.target && e.target.closest && e.target.closest(".chsvg [data-ch]");
+document.addEventListener("mouseover", e=>{ const el=chPtOf(e); if(el) chTipShow(el, e); });
+document.addEventListener("mouseout", e=>{ const el=chPtOf(e), to=e.relatedTarget; if(el && !(to&&to.closest&&to.closest(".chsvg [data-ch]"))) chTipHide(el.dataset.ch); });
+document.addEventListener("focusin", e=>{ const el=chPtOf(e); if(el) chTipShow(el, null); });
+document.addEventListener("focusout", e=>{ const el=chPtOf(e); if(el) chTipHide(el.dataset.ch); });
+function chChoose(el, ev){
+  const id=el.dataset.ch, V=CH_VM[id]; if(!V) return;
+  if(!V.onPick || el.dataset.k===undefined){ chTipShow(el, ev); return; }   // a tap shows the panel, where there is no hover
+  V.onPick(el.dataset.k, id);
+}
+document.addEventListener("click", e=>{ const el=chPtOf(e); if(el) chChoose(el, e); });
+document.addEventListener("keydown", e=>{
+  const el=chPtOf(e); if(!el) return;
+  const V=CH_VM[el.dataset.ch]; if(!V) return;
+  if(e.key==="Enter" || e.key===" "){ e.preventDefault(); chChoose(el, null); return; }
+  if(e.key==="Escape"){ chTipHide(el.dataset.ch); return; }
+  const step={ArrowRight:1, ArrowDown:1, ArrowLeft:-1, ArrowUp:-1}[e.key], o=V.order||[];
+  if(!step && e.key!=="Home" && e.key!=="End") return;
+  e.preventDefault();
+  const at=o.indexOf(+el.dataset.i), to=e.key==="Home"?o[0]:e.key==="End"?o[o.length-1]:o[Math.max(0, Math.min(o.length-1, at+step))];
+  const nx=el.ownerSVGElement && el.ownerSVGElement.querySelector(`[data-ch][data-i="${to}"]`); if(!nx || nx===el) return;
+  if(V.rove){ el.setAttribute("tabindex","-1"); nx.setAttribute("tabindex","0"); }
+  nx.focus();
+});
+document.addEventListener("change", e=>{   // a chart's choices: the measure, the year, the order, log scale and so on
+  const el=e.target; if(!el.dataset || !el.dataset.chset || !S.session) return;
+  setPath(el.dataset.chset, el.type==="checkbox" ? el.checked : el.value); render();
+});
+/* ----- Download chart: a PNG drawn from the SVG here, with the title, year and source; the SVG when that fails ----- */
+const CH_STYLE = ["fill","fill-opacity","stroke","stroke-width","stroke-dasharray","stroke-opacity","opacity","font-family","font-size","font-weight","font-style","paint-order"];
+function chWrap(s, n){ const out=[]; let line=""; for(const w of String(s).split(/\s+/).filter(Boolean)){ if(line && (line+" "+w).length>n){ out.push(line); line=w; } else line=line?line+" "+w:w; } if(line) out.push(line); return out; }
+function chPicture(id){
+  const V=CH_VM[id], svg=document.getElementById(id+"Svg"); if(!V || !svg) return null;
+  const vb=svg.viewBox.baseVal, W=vb.width, H=vb.height, ns="http://www.w3.org/2000/svg";
+  const clone=svg.cloneNode(true), from=[svg, ...svg.querySelectorAll("*")], to=[clone, ...clone.querySelectorAll("*")];
+  from.forEach((el,i)=>{ const cs=getComputedStyle(el); to[i].setAttribute("style", CH_STYLE.map(p=>`${p}:${cs.getPropertyValue(p)}`).join(";")); });
+  clone.querySelectorAll("title,desc,.chhov").forEach(x=>x.remove());
+  const pad=16, w=W+2*pad, tl=chWrap(V.title, Math.floor((w-2*pad)/9)), sl=V.sub?chWrap(V.sub, Math.floor((w-2*pad)/6.6)):[], src=chWrap(V.source, Math.floor((w-2*pad)/5.8));
+  const top=pad+tl.length*20+sl.length*16+8, h=top+H+10+src.length*14+pad;
+  const out=document.createElementNS(ns,"svg");
+  out.setAttribute("xmlns", ns); out.setAttribute("width", w); out.setAttribute("height", h); out.setAttribute("viewBox", `0 0 ${w} ${h}`);
+  const add=(tag, attrs, text)=>{ const n=document.createElementNS(ns, tag); for(const [k,v] of Object.entries(attrs)) n.setAttribute(k, v); if(text!==undefined) n.textContent=text; out.appendChild(n); return n; };
+  add("rect", {x:0, y:0, width:w, height:h, fill:"#FFFFFF"});
+  const font="font-family:Arial,Helvetica,sans-serif";
+  tl.forEach((l,i)=>add("text", {x:pad, y:pad+14+i*20, style:`${font};font-size:16px;font-weight:bold;fill:${CH_INK}`}, l));
+  sl.forEach((l,i)=>add("text", {x:pad, y:pad+tl.length*20+12+i*16, style:`${font};font-size:12px;fill:#666666`}, l));
+  clone.setAttribute("x", pad); clone.setAttribute("y", top); clone.setAttribute("width", W); clone.setAttribute("height", H); clone.removeAttribute("class");
+  out.appendChild(clone);
+  src.forEach((l,i)=>add("text", {x:pad, y:top+H+20+i*14, style:`${font};font-size:11px;font-style:italic;fill:#666666`}, l));
+  return {xml:new XMLSerializer().serializeToString(out), w, h};
+}
+async function chPng(id){
+  const V=CH_VM[id];
+  try{
+    const pic=chPicture(id); if(!pic) throw new Error("The chart isn't on the page");
+    const img=new Image();
+    await new Promise((res, rej)=>{ img.onload=res; img.onerror=()=>rej(new Error("The SVG didn't load")); img.src="data:image/svg+xml;charset=utf-8,"+encodeURIComponent(pic.xml); });
+    const k=pic.w<800?2:1, cv=document.createElement("canvas"); cv.width=Math.round(pic.w*k); cv.height=Math.round(pic.h*k);
+    const cx=cv.getContext("2d"); if(!cx) throw new Error("No canvas");
+    cx.fillStyle="#FFFFFF"; cx.fillRect(0,0,cv.width,cv.height); cx.drawImage(img, 0, 0, cv.width, cv.height);
+    const blob=await new Promise(res=>{ try{ cv.toBlob(res, "image/png"); }catch{ res(null); } });
+    if(!blob) throw new Error("No PNG");
+    saveBlob(blob, V.file+".png");
+    if(CH_FAIL[id]){ delete CH_FAIL[id]; render(); }
+  }catch{
+    if(!V) return;
+    CH_FAIL[id]=true; render(); document.getElementById(id+"Fail")?.focus();
+  }
+}
+function chSvgSave(id){
+  const V=CH_VM[id], pic=V&&chPicture(id);
+  if(!pic){ toast("The chart isn't on the page any more. Show it again, then download it."); return; }
+  saveBlob(new Blob([pic.xml], {type:"image/svg+xml"}), V.file+".svg");
+}
+document.addEventListener("click", e=>{
+  const t=e.target.closest&&e.target.closest("[data-act]"); if(!t || !/^ch-/.test(t.dataset.act) || !S.session) return;
+  if(t.dataset.act==="ch-png") chPng(t.dataset.ch);
+  else if(t.dataset.act==="ch-svg") chSvgSave(t.dataset.ch);
+  else if(t.dataset.act==="ch-clear"){ const ch=scCh(); ch.sel=""; render(); document.getElementById("scScatPng")?.focus(); }
+});
+try{ window.matchMedia("(max-width:700px)").addEventListener("change", ()=>{ if(S.session && ((S.view==="statutory" && S.st.res) || (S.view==="screener" && S.sc.run && S.sc.run.res))) render(); }); }catch{}   // the charts are drawn for the width
+
+/* ----- Statutory: Charts under the figures, for a subject and up to seven peers over the years fetched ----- */
+const stChName = e => blank(e.name) ? `NAIC ${e.code}` : String(e.name);
+function stCh(){ const st=S.st; if(!st.ch) st.ch={rank:{m:"", year:"", flip:""}, trend:{m:"", all:false}, scat:{x:"", y:"", year:""}}; return st.ch; }
+/* The one-number-a-year figures that actually came back (not by line or by state, mapped, no error, at least one
+   figure), the companies (the subject first) and the years. */
+function stChData(res){
+  const ms=(Array.isArray(res.fields)?res.fields:[]).filter(f=>f && f.by!=="line" && f.by!=="state" && f.mapped!==false && blank(f.error) && Array.isArray(f.rows) && f.rows.some(r=>isNum(r.value)));
+  let ents=statEntities(res, null);
+  for(const f of ms) for(const e of statEntities(res, f)) if(!ents.some(x=>x.code===e.code)) ents.push(e);
+  const subj=Array.isArray(res.codes)&&res.codes.length ? String(res.codes[0]) : (ents[0] ? ents[0].code : "");
+  ents=[...ents.filter(e=>e.code===subj), ...ents.filter(e=>e.code!==subj)];
+  return {ms, ents, years:statYears(res), subj};
+}
+const stChVal = (f, code, y) => { const r=(f.rows||[]).find(x=>String(x.code)===code && +x.year===y); return r&&isNum(r.value) ? +r.value : null; };
+const stChUnit = f => f.unit==="pct" ? "pct" : "usd";
+const stChUnitWord = f => f.unit==="pct" ? "%" : "$M";
+function stChSource(res){ return `Source: ${res.source||"S&P Global Market Intelligence statutory data"}, fetched ${fmtAt(res.fetchedAt)}. US dollars are shown in $M.`; }
+function stChartsHTML(res){
+  const d=stChData(res); if(d.ents.length<2 || !d.ms.length || !d.years.length) return "";
+  const ch=stCh(), byId=id=>d.ms.find(f=>f.id===id), pick=(cur, prefs)=>byId(cur) ? cur : (prefs.map(byId).find(Boolean)||d.ms[0]).id;
+  ch.rank.m=pick(ch.rank.m, []); ch.trend.m=pick(ch.trend.m, ["combined_ratio"]);
+  if(!byId(ch.scat.x)) ch.scat.x=(byId("surplus")||d.ms.find(f=>f.unit!=="pct")||d.ms[0]).id;
+  if(!byId(ch.scat.y) || ch.scat.y===ch.scat.x){ const fy=[byId("combined_ratio"), ...d.ms.filter(f=>f.unit==="pct"), ...d.ms].find(f=>f && f.id!==ch.scat.x); ch.scat.y=fy?fy.id:""; }
+  const sname=stChName(d.ents[0]), peers=d.ents.length-1;
+  return `<section class="chsec" id="stCharts" aria-labelledby="stChartsH"><h2 class="sec" id="stChartsH">Charts</h2>
+    <p class="t2" id="stChartsLead">${esc(`${sname} is the subject: a diamond, with its name in bold. Its ${plural(peers,"peer")} ${peers===1?"is a circle":"are circles"}. The charts are drawn from the figures above.`)}</p>
+    ${stRankHTML(d, res, ch)}${stTrendHTML(d, res, ch)}${stScatHTML(d, res, ch)}</section>`;
+}
+const stChMOpts = d => d.ms.map(f=>[f.id, `${f.label} (${stChUnitWord(f)})`]);
+function stRankHTML(d, res, ch){
+  const id="stRank", f=d.ms.find(x=>x.id===ch.rank.m), unit=stChUnit(f), lower=CH_LOWER.has(f.id);
+  const yrs=d.years.filter(y=>d.ents.some(e=>stChVal(f,e.code,y)!==null));
+  if(!yrs.includes(+ch.rank.year)) ch.rank.year=String(yrs[yrs.length-1]);
+  const year=+ch.rank.year, asc=lower ? !ch.rank.flip : !!ch.rank.flip;
+  const all=d.ents.map(e=>({k:e.code, name:stChName(e), v:stChVal(f,e.code,year), subject:e.code===d.subj}));
+  const items=sortRows(all.filter(x=>x.v!==null), x=>x.v, asc?1:-1), nd=all.filter(x=>x.v===null);
+  const words=lower ? (asc?"best (lowest) first":"worst (highest) first") : (asc?"smallest first":"largest first");
+  const ctl=chSelectHTML("stRankM","st.ch.rank.m","Figure",stChMOpts(d),f.id)+chSelectHTML("stRankY","st.ch.rank.year","Year",[...yrs].reverse().map(y=>[String(y),String(y)]),year)
+    +chSelectHTML("stRankO","st.ch.rank.flip","Order",lower?[["","Best (lowest) first"],["1","Worst (highest) first"]]:[["","Largest first"],["1","Smallest first"]],ch.rank.flip?"1":"");
+  const title=`${f.label} in ${year}, ${words}`;
+  const r=chRankSVG(id, {items, unit, zero:chZero(f.id, unit), title, desc:`${items.map(x=>`${x.name}${x.subject?" (subject)":""} ${chFmt(unit,x.v)}`).join("; ")}.${nd.length?` No figure: ${nd.map(x=>x.name).join(", ")}.`:""} The same figures are in the table under the chart.`, tip:it=>`${f.label}, ${year}: ${chFmt(unit,it.v)}`});
+  CH_VM[id]={tips:r.tips, order:r.order, title, sub:`${sname0(d)} and ${plural(d.ents.length-1,"peer")}. ${unit==="usd"?"US dollars in $M.":"In percent."}`, source:stChSource(res), file:`snl-statutory-chart-ranking-${String(f.id).replace(/[^\w-]+/g,"-")}-${year}-${TODAY()}`};
+  const ax=chAxisNote(r.sx, unit, f.label);
+  const note=esc(`${f.label} in ${year} for ${plural(items.length,"company","companies")}, ${words}. ${items.some(x=>x.subject)?`${sname0(d)}, the subject, is the diamond.`:`${sname0(d)}, the subject, has no figure for ${year}.`}${ax?" "+ax:""}`);
+  const after=nd.length ? `<p class="t2" style="margin:0" id="stRankNdH">No figure for ${esc(year)}, so not drawn:</p><ul class="chnd" id="stRankNd">${nd.map(x=>`<li>${esc(x.name)}${x.subject?" (subject)":""}: n/d</li>`).join("")}</ul>` : "";
+  const table=chTableHTML(id, `${f.label} in ${year}, the figures in the chart`, [["Order",true],["Company"],[`${f.label} ${stChUnitWord(f)}`,true]],
+    [...items.map((x,i)=>[String(i+1), x.name+(x.subject?" (subject)":""), chFmt(unit,x.v)]), ...nd.map(x=>["", x.name+(x.subject?" (subject)":""), "n/d"])], `The figures behind the chart (${plural(all.length,"company","companies")})`);
+  return chBlockHTML(id, {h:"Ranking", ctl, svg:r.svg, note, after, table});
+}
+const sname0 = d => stChName(d.ents[0]);
+function stTrendHTML(d, res, ch){
+  const id="stTrend", f=d.ms.find(x=>x.id===ch.trend.m), unit=stChUnit(f), subj=d.ents[0], peers=d.ents.slice(1);
+  const S0={name:stChName(subj), vals:d.years.map(y=>stChVal(f,subj.code,y))}, P=peers.map(e=>({name:stChName(e), vals:d.years.map(y=>stChVal(f,e.code,y))}));
+  const y0=d.years[0], y1=d.years[d.years.length-1], span=y0===y1?String(y0):`${y0} to ${y1}`;
+  const ctl=chSelectHTML("stTrendM","st.ch.trend.m","Figure",stChMOpts(d),f.id)+chCheckHTML("stTrendAll","st.ch.trend.all","Show each peer's own line, faintly",ch.trend.all);
+  const title=`${f.label}, ${span}: ${S0.name} against its peers`;
+  const r=chTrendSVG(id, {years:d.years, unit, zero:chZero(f.id, unit), subject:S0, peers:P, all:!!ch.trend.all, label:f.label, title,
+    desc:`${S0.name}: ${S0.vals.map((v,i)=>`${d.years[i]} ${v===null?"n/d":chFmt(unit,v)}`).join(", ")}. The peers' range and median are in the table under the chart.`});
+  if(!r) return chBlockHTML(id, {h:"Trend against the peer range", ctl, note:esc(`There is no ${f.label.toLowerCase()} to draw for these years.`)});
+  CH_VM[id]={tips:r.tips, order:r.order, title, sub:`Shaded: the range of ${plural(P.length,"peer")}, lowest to highest each year. Dashed: the peers' median. ${unit==="usd"?"US dollars in $M.":"In percent."}`, source:stChSource(res), file:`snl-statutory-chart-trend-${String(f.id).replace(/[^\w-]+/g,"-")}-${y0}-${y1}-${TODAY()}`};
+  const thin=r.stats.filter(s=>s.n<2).map(s=>s.year), miss=d.years.filter((y,i)=>S0.vals[i]===null), ax=chAxisNote(r.sy, unit, f.label);
+  const note=esc(`${S0.name}'s ${f.label.charAt(0).toLowerCase()+f.label.slice(1)} (the line with diamonds) against the range of its ${plural(P.length,"peer")}, lowest to highest each year (shaded), and the peers' median (dashed), ${span}: ${plural(d.ents.length,"company","companies")} in all. With seven peers or fewer this is the full range, not quartiles.`
+    +(thin.length?` ${thin.join(", ")}: fewer than two peers have a figure, so there is no range or median there.`:"")
+    +(miss.length?` ${S0.name} has no figure for ${miss.join(", ")}, so its line breaks there rather than joining across.`:"")+(ax?" "+ax:""));
+  const key=snapNarrow() ? `<p class="chkey" id="stTrendKey"><span>${chKeyMark("diamond", CH_INK)}${esc(S0.name)}</span> <span>${CH_KEY_BAND}Peer range (lowest to highest)</span> <span>${CH_KEY_MED}Peer median</span></p>` : "";
+  const fm=v=>v===null?"n/d":chFmt(unit,v);
+  const rows=[[`${S0.name} (subject)`, ...S0.vals.map(fm)], ["Peer lowest", ...r.stats.map(s=>fm(s.lo))], ["Peer median", ...r.stats.map(s=>fm(s.med))], ["Peer highest", ...r.stats.map(s=>fm(s.hi))],
+    ["Peers with a figure", ...r.stats.map(s=>String(s.n))], ...P.map(p=>[p.name, ...p.vals.map(fm)])];
+  const table=chTableHTML(id, `${f.label} by year: the subject, the peers' range and median, and each peer`, [[`${f.label} ${stChUnitWord(f)}`], ...d.years.map(y=>[String(y), true])], rows, "The figures behind the chart");
+  return chBlockHTML(id, {h:"Trend against the peer range", ctl, svg:r.svg, key, note, table});
+}
+function stScatHTML(d, res, ch){
+  const id="stScat";
+  if(!ch.scat.y) return chBlockHTML(id, {h:"Scatter of two figures", note:"A scatter needs two figures, and only one came back for these companies."});
+  const fx=d.ms.find(f=>f.id===ch.scat.x), fy=d.ms.find(f=>f.id===ch.scat.y), ux=stChUnit(fx), uy=stChUnit(fy);
+  const both=y=>d.ents.filter(e=>stChVal(fx,e.code,y)!==null && stChVal(fy,e.code,y)!==null).length;
+  const yrs=d.years.filter(y=>both(y)>0);
+  if(yrs.length && !yrs.includes(+ch.scat.year)) ch.scat.year=String(yrs[yrs.length-1]);
+  const ctl=chSelectHTML("stScatX","st.ch.scat.x","Across",stChMOpts(d),fx.id)+chSelectHTML("stScatYm","st.ch.scat.y","Up",stChMOpts(d).filter(o=>o[0]!==fx.id),fy.id)
+    +(yrs.length?chSelectHTML("stScatYr","st.ch.scat.year","Year",[...yrs].reverse().map(y=>[String(y),String(y)]),ch.scat.year):"");
+  if(!yrs.length) return chBlockHTML(id, {h:"Scatter of two figures", ctl, note:esc(`No company has both ${fx.label.toLowerCase()} and ${fy.label.toLowerCase()} in the same year, so there is nothing to draw.`)});
+  const year=+ch.scat.year, pts=[], left=[];
+  for(const e of d.ents){ const x=stChVal(fx,e.code,year), y=stChVal(fy,e.code,year), name=stChName(e);
+    if(x===null || y===null) left.push({name, subject:e.code===d.subj, x, y}); else pts.push({k:e.code, name, x, y, subject:e.code===d.subj}); }
+  const pp=pts.filter(p=>!p.subject), medX=pp.length>=2?chMedian(pp.map(p=>p.x)):null, medY=pp.length>=2?chMedian(pp.map(p=>p.y)):null;
+  const title=`${fy.label} against ${fx.label.charAt(0).toLowerCase()+fx.label.slice(1)}, ${year}`;
+  const r=chScatterSVG(id, {pts, ux, uy, lx:`${fx.label} (${stChUnitWord(fx)})`, ly:`${fy.label} (${stChUnitWord(fy)})`, nx:fx.label, ny:fy.label, zx:chZero(fx.id,ux), zy:chZero(fy.id,uy), medX, medY, medWord:"Peer median", labels:"all", title,
+    desc:`${pts.map(p=>`${p.name}${p.subject?" (subject)":""}: ${chFmt(ux,p.x)}, ${chFmt(uy,p.y)}`).join("; ")}.${isNum(medX)?` Peer medians: ${chFmt(ux,medX)} and ${chFmt(uy,medY)}.`:""} The same figures are in the table under the chart.`});
+  CH_VM[id]={tips:r.tips, order:r.order, title, sub:`${sname0(d)} and ${plural(d.ents.length-1,"peer")}. Dashed lines: the peers' medians.`, source:stChSource(res), file:`snl-statutory-chart-scatter-${String(fx.id).replace(/[^\w-]+/g,"-")}-${String(fy.id).replace(/[^\w-]+/g,"-")}-${year}-${TODAY()}`};
+  const ax=[chAxisNote(r.sx, ux, fx.label), chAxisNote(r.sy, uy, fy.label)].filter(Boolean).join(" ");
+  const note=esc(`${fy.label} (up) against ${fx.label.charAt(0).toLowerCase()+fx.label.slice(1)} (across) in ${year}, one dot a company: ${plural(pts.length,"company","companies")}. ${pts.some(p=>p.subject)?`${sname0(d)}, the subject, is the diamond. `:""}`
+    +(isNum(medX)?"The dashed lines are the peers' medians on each axis.":"There are too few peers with both figures for a median.")
+    +(left.length?` Left out, with no figure for one of the two in ${year}: ${left.map(l=>l.name).join(", ")}.`:"")+(ax?" "+ax:""));
+  const fm=(u,v)=>v===null?"n/d":chFmt(u,v);
+  const table=chTableHTML(id, `${title}, the figures in the chart`, [["Company"],[`${fx.label} ${stChUnitWord(fx)}`,true],[`${fy.label} ${stChUnitWord(fy)}`,true]],
+    [...pts.map(p=>[p.name+(p.subject?" (subject)":""), fm(ux,p.x), fm(uy,p.y)]), ...left.map(l=>[l.name+(l.subject?" (subject)":""), fm(ux,l.x), fm(uy,l.y)]), ...(isNum(medX)?[["Peer median", fm(ux,medX), fm(uy,medY)]]:[])],
+    `The figures behind the chart (${plural(pts.length+left.length,"company","companies")})`);
+  return chBlockHTML(id, {h:"Scatter of two figures", ctl, svg:r.svg, note, table});
+}
+
+/* ----- the Screener's results: a ranking and a scatter of the rows returned (up to 500) ----- */
+const SC_CH_TOPS = ["10","30","50"];
+function scCh(){ const sc=S.sc; if(!sc.ch) sc.ch={rank:{c:"", top:"30", flip:""}, scat:{x:"", y:""}, log:{}, sel:""}; return sc.ch; }
+const scChLabel = c => c.id==="premium" ? "Premium in view" : c.id==="focus" ? "Focus" : c.id==="growth" ? "Growth" : String(c.label||c.id);
+const scChUnitWord = c => c.unit==="usd" ? "$M" : "%";
+const scChName = r => blank(r.name) ? `NAIC ${r.code}` : String(r.name);
+const scChLog = (ch, c) => c.unit==="usd" && (ch.log[c.id]===undefined ? c.id==="premium" : !!ch.log[c.id]);
+const scChSelAttr = code => S.sc.ch && S.sc.ch.sel && S.sc.ch.sel===String(code) ? ` class="chon"` : "";
+function scChSource(res){ return `Source: S&P Global Market Intelligence statutory data, as filed${res.fetchedAt?`, fetched ${fmtAt(res.fetchedAt)}`:""}. US dollars are shown in $M.`; }
+/* A dot chosen on either chart (or a row chosen in the table) is marked everywhere, and the table scrolls to its row. */
+function scChPick(code, from){
+  const ch=scCh(); ch.sel=String(code); render();
+  document.getElementById(`${from}Svg`)?.querySelector(`[data-k="${CSS.escape(String(code))}"]`)?.focus({preventScroll:true});
+  document.querySelector(`#scTable tr[data-code="${CSS.escape(String(code))}"]`)?.scrollIntoView({block:"center"});
+}
+document.addEventListener("click", e=>{   // a click on a row (not on its buttons) marks its dot, or unmarks it
+  const tr=e.target.closest&&e.target.closest("#scTable tbody tr[data-code]");
+  if(!tr || e.target.closest("button,a,input,select,[data-act]") || !S.session || S.view!=="screener") return;
+  const ch=scCh(); ch.sel = ch.sel===tr.dataset.code ? "" : tr.dataset.code; render();
+});
+function scChartsHTML(res){
+  const cols=(res.columns||[]).filter(c=>c && (c.unit==="usd" || c.unit==="pct") && res.rows.some(r=>isNum(r[c.id])));
+  if(!cols.length || res.rows.length<2) return "";
+  const ch=scCh(), has=id=>cols.some(c=>c.id===id);
+  if(!has(ch.rank.c)) ch.rank.c=(cols.find(c=>c.id===(res.sort&&res.sort.by))||cols.find(c=>c.id==="premium")||cols[0]).id;
+  if(!SC_CH_TOPS.includes(String(ch.rank.top))) ch.rank.top="30";
+  if(!has(ch.scat.x)) ch.scat.x=(cols.find(c=>c.id==="premium")||cols[0]).id;
+  if(!has(ch.scat.y) || ch.scat.y===ch.scat.x){ const c=cols.find(c=>c.id==="combined_ratio" && c.id!==ch.scat.x)||cols.find(c=>c.id!==ch.scat.x); ch.scat.y=c?c.id:""; }
+  if(ch.sel && !res.rows.some(r=>String(r.code)===ch.sel)) ch.sel="";
+  const sel=ch.sel ? res.rows.find(r=>String(r.code)===ch.sel) : null;
+  const marked=sel ? `<p class="t2" id="scChSel" role="status">Marked on the charts and in the table: <b>${esc(scChName(sel))}</b> <button type="button" class="lnk" data-act="ch-clear">Clear</button></p>` : "";
+  return `<div class="chsec" id="scCharts">${marked}${scRankHTML(res, cols, ch)}${scScatHTML(res, cols, ch)}</div>`;
+}
+function scRankHTML(res, cols, ch){
+  const id="scRank", c=cols.find(x=>x.id===ch.rank.c), label=scChLabel(c), top=+ch.rank.top, asc=!!ch.rank.flip;
+  const withFig=res.rows.filter(r=>isNum(r[c.id])), without=res.rows.length-withFig.length;
+  const items=sortRows(withFig.map(r=>({k:String(r.code), name:scChName(r), v:+r[c.id], sel:ch.sel===String(r.code)})), x=>x.v, asc?1:-1).slice(0, top);
+  const ctl=chSelectHTML("scRankC","sc.ch.rank.c","Figure",cols.map(x=>[x.id, `${scChLabel(x)} (${scChUnitWord(x)})`]),c.id)+chSelectHTML("scRankN","sc.ch.rank.top","Show",SC_CH_TOPS.map(n=>[n, `Top ${n}`]),String(top))
+    +chSelectHTML("scRankO","sc.ch.rank.flip","Order",[["","Largest first"],["1","Smallest first"]],asc?"1":"");
+  const which=asc?"smallest":"largest", title=`${label}: the ${which} ${count(items.length)} in ${res.year}`;
+  const r=chRankSVG(id, {items, unit:c.unit, zero:chZero(c.id, c.unit), title, desc:`${items.map(x=>`${x.name} ${chFmt(c.unit,x.v)}`).join("; ")}. The same figures are in the table under the chart.`, tip:it=>`${label}, ${res.year}: ${chFmt(c.unit,it.v)}`});
+  CH_VM[id]={tips:r.tips, order:r.order, onPick:scChPick, title, sub:`From a screen of ${plural(res.rows.length,"company","companies")}. ${c.unit==="usd"?"US dollars in $M.":"In percent."}`, source:scChSource(res), file:`snl-screen-chart-ranking-${String(c.id).replace(/[^\w-]+/g,"-")}-${res.year}-${TODAY()}`};
+  const ax=chAxisNote(r.sx, c.unit, label);
+  const note=esc(`The ${which} ${count(items.length)} of ${plural(withFig.length,"company","companies")} with a figure for ${label.toLowerCase()} in ${res.year}, from the rows this screen returned.`
+    +(without?` ${plural(without,"company has","companies have")} no figure for it and ${without===1?"is":"are"} left out.`:"")+" Click a dot to find its row in the table."+(ax?" "+ax:""));
+  const table=chTableHTML(id, `${title}, the figures in the chart`, [["Order",true],["Company"],["NAIC code",true],[`${label} ${scChUnitWord(c)}`,true]], items.map((x,i)=>[String(i+1), x.name, x.k, chFmt(c.unit,x.v)]), `The figures behind the chart (${plural(items.length,"company","companies")})`);
+  return chBlockHTML(id, {h:"Ranking", ctl, svg:r.svg, note, table});
+}
+function scScatHTML(res, cols, ch){
+  const id="scScat";
+  if(!ch.scat.y) return chBlockHTML(id, {h:"Scatter of two figures", note:"A scatter needs two figures, and this screen has only one."});
+  const cx=cols.find(c=>c.id===ch.scat.x), cy=cols.find(c=>c.id===ch.scat.y), lx=scChLabel(cx), ly=scChLabel(cy), logX=scChLog(ch, cx), logY=scChLog(ch, cy);
+  const pts=[]; let noX=0, noY=0, nonPos=0;
+  for(const r of res.rows){
+    if(!isNum(r[cx.id])){ noX++; continue; } if(!isNum(r[cy.id])){ noY++; continue; }
+    const x=+r[cx.id], y=+r[cy.id]; if((logX && x<=0) || (logY && y<=0)){ nonPos++; continue; }
+    pts.push({k:String(r.code), name:scChName(r), x, y, sel:ch.sel===String(r.code)});
+  }
+  const opts=cols.map(x=>[x.id, `${scChLabel(x)} (${scChUnitWord(x)})`]);
+  const ctl=chSelectHTML("scScatX","sc.ch.scat.x","Across",opts,cx.id)+chSelectHTML("scScatYm","sc.ch.scat.y","Up",opts.filter(o=>o[0]!==cx.id),cy.id)
+    +(cx.unit==="usd"?chCheckHTML("scScatLogX",`sc.ch.log.${cx.id}`,`Log scale across`,logX):"")+(cy.unit==="usd"?chCheckHTML("scScatLogY",`sc.ch.log.${cy.id}`,`Log scale up`,logY):"");
+  const left=[noX?`${plural(noX,"company has","companies have")} no figure for ${lx.toLowerCase()}`:"", noY?`${plural(noY,"company has","companies have")} no figure for ${ly.toLowerCase()}`:"",
+    nonPos?`${plural(nonPos,"company has","companies have")} a figure of zero or less, which a log scale can't draw`:""].filter(Boolean);
+  const leftText=left.length ? ` Left out: ${left.join("; ")}.` : "";
+  if(!pts.length) return chBlockHTML(id, {h:"Scatter of two figures", ctl, note:esc(`No company returned has both figures to draw.${leftText}`)});
+  const medX=chMedian(pts.map(p=>p.x)), medY=chMedian(pts.map(p=>p.y)), title=`${ly} against ${lx.charAt(0).toLowerCase()+lx.slice(1)}, ${res.year}`;
+  const r=chScatterSVG(id, {pts, ux:cx.unit, uy:cy.unit, lx:`${lx} (${scChUnitWord(cx)})`, ly:`${ly} (${scChUnitWord(cy)})`, nx:lx, ny:ly, zx:chZero(cx.id,cx.unit), zy:chZero(cy.id,cy.unit), logX, logY, medX, medY, medWord:"Median",
+    labels:"hover", rove:true, dense:pts.length>60, title, desc:`${plural(pts.length,"company","companies")}, one dot each. Medians: ${chFmt(cx.unit,medX)} across and ${chFmt(cy.unit,medY)} up.${leftText} Each company's figures are in the table under the chart and in the results table.`});
+  CH_VM[id]={tips:r.tips, order:r.order, rove:true, hover:true, onPick:scChPick, title, sub:`${plural(pts.length,"company","companies")} from a screen. Dashed lines: the medians.${logX||logY?" Log scale where marked.":""}`, source:scChSource(res), file:`snl-screen-chart-scatter-${String(cx.id).replace(/[^\w-]+/g,"-")}-${String(cy.id).replace(/[^\w-]+/g,"-")}-${res.year}-${TODAY()}`};
+  const ax=[chAxisNote(r.sx, cx.unit, lx), chAxisNote(r.sy, cy.unit, ly)].filter(Boolean).join(" ");
+  const note=esc(`${ly} (up) against ${lx.toLowerCase()} (across) in ${res.year}, one dot a company: ${plural(pts.length,"company","companies")}. The dashed lines are the medians of the companies drawn.${leftText} Hover, focus or tap a dot for its name; click it to find its row in the table, or click a row to mark its dot. From the keyboard, the arrow keys move between dots and Enter marks one.${ax?" "+ax:""}`);
+  const table=chTableHTML(id, `${title}, the figures in the chart`, [["Company"],["NAIC code",true],[`${lx} ${scChUnitWord(cx)}`,true],[`${ly} ${scChUnitWord(cy)}`,true]], pts.map(p=>[p.name, p.k, chFmt(cx.unit,p.x), chFmt(cy.unit,p.y)]), `The figures behind the chart (${plural(pts.length,"company","companies")})`);
+  return chBlockHTML(id, {h:"Scatter of two figures", ctl, svg:r.svg, note, table});
+}
+
+/* ----- Top carriers (Analytics): earned premium (log) against loss ratio for the carriers listed ----- */
+function tcScatterHTML(res){
+  const id="tcScat", pts=[]; let none=0, nonPos=0;
+  for(const c of res.carriers){
+    if(!isNum(c.premium) || !isNum(c.lossRatio)){ none++; continue; }
+    if(+c.premium<=0){ nonPos++; continue; }
+    pts.push({k:tcKey(c), name:tcName(c), x:+c.premium, y:+c.lossRatio});
+  }
+  if(pts.length<2) return "";
+  const medX=chMedian(pts.map(p=>p.x)), medY=chMedian(pts.map(p=>p.y)), title=`Loss ratio against earned premium, ${res.year}`;
+  const left=[none?`${plural(none,"carrier has","carriers have")} no earned premium or no loss ratio`:"", nonPos?`${plural(nonPos,"carrier has","carriers have")} earned premium of zero or less, which a log scale can't draw`:""].filter(Boolean);
+  const leftText=left.length ? ` Left out: ${left.join("; ")}.` : "";
+  const r=chScatterSVG(id, {pts, ux:"usd", uy:"pct", lx:"Earned premium ($M)", ly:"Loss ratio (%)", nx:"Earned premium", ny:"Loss ratio", zx:true, zy:false, logX:true, logY:false, medX, medY, medWord:"Median", labels:"hover", rove:true, dense:pts.length>60, title,
+    desc:`${plural(pts.length,"carrier")}, one dot each. Medians: ${usdM(medX)} earned premium and ${pct(medY)} loss ratio.${leftText} The figures are in the ranked table below.`});
+  CH_VM[id]={tips:r.tips, order:r.order, rove:true, hover:true, title, sub:`${plural(pts.length,"carrier")}${res.by==="group"?", added up by NAIC group":""}. Dashed lines: the medians. Earned premium on a log scale.`, source:`Source: S&P Global Market Intelligence statutory data, as filed${res.fetchedAt?`, fetched ${fmtAt(res.fetchedAt)}`:""}. US dollars are shown in $M.`, file:`snl-top-carriers-chart-scatter-${res.year}-${TODAY()}`};
+  const ax=chAxisNote(r.sy, "pct", "Loss ratio");
+  const note=esc(`Each carrier listed below as one dot: its loss ratio (up) against its direct premiums earned (across, on a log scale, so each power of ten is the same width) in ${res.year}. ${plural(pts.length,"carrier")} drawn; the dashed lines are their medians.${leftText} Hover, focus or tap a dot for its name.${ax?" "+ax:""}`);
+  const table=chTableHTML(id, `${title}, the figures in the chart`, [["Carrier"],["Earned premium $M",true],["Loss ratio %",true]], pts.map(p=>[p.name, usdM(p.x), pct(p.y)]), `The figures behind the chart (${plural(pts.length,"carrier")})`);
+  return chBlockHTML(id, {h:"Earned premium and loss ratio", svg:r.svg, note, table});
+}
+
 /* ---------- Analytics (every login): market figures from S&P's statutory data, one section at a time ----------
    Stage 1 has one section, Top carriers: for a line of business (or all lines) and a state (or all states), the market's
    direct premiums earned and direct loss ratio over the years, and the largest carriers in the latest year, added up to
@@ -9690,24 +10219,9 @@ function tcSeries(res){
     out.push({k:p.k, name:tcName(c), short:tcName(c), style:TC_STYLE[p.slot+1], pts:c.history.map(h=>({year:h.year, v:isNum(get(h))?+get(h):null, extra:`share ${pct(h.share)}`}))}); }
   return out;
 }
-function tcTicks(lo, hi){
-  if(!(hi>lo)) hi=lo+1;
-  const raw=(hi-lo)/4, mag=Math.pow(10, Math.floor(Math.log10(raw))), step=[1,2,2.5,5,10].map(x=>x*mag).find(x=>x>=raw-1e-12);
-  const a=Math.floor(lo/step+1e-9)*step, b=Math.ceil(hi/step-1e-9)*step, out=[];
-  for(let v=a; v<=b+step/2; v+=step) out.push(Math.round(v/step)*step);
-  return out;
-}
-const tcFmt = (unit, v) => unit==="usd" ? usdM(v) : pct(v);
-function tcMarkSVG(mark, x, y, s, color){
-  const f=n=>n.toFixed(1);
-  if(mark==="circle") return `<circle class="tcmk" cx="${f(x)}" cy="${f(y)}" r="${s}" fill="${color}" stroke="${color}"></circle>`;
-  if(mark==="ring") return `<circle class="tcmk" cx="${f(x)}" cy="${f(y)}" r="${s}" fill="#FFFFFF" stroke="${color}" stroke-width="2"></circle>`;
-  if(mark==="square") return `<rect class="tcmk" x="${f(x-s)}" y="${f(y-s)}" width="${2*s}" height="${2*s}" fill="${color}" stroke="${color}"></rect>`;
-  const d = mark==="triangle" ? `M${f(x)} ${f(y-s*1.25)}L${f(x+s*1.15)} ${f(y+s*0.85)}L${f(x-s*1.15)} ${f(y+s*0.85)}Z`
-    : mark==="tdown" ? `M${f(x)} ${f(y+s*1.25)}L${f(x+s*1.15)} ${f(y-s*0.85)}L${f(x-s*1.15)} ${f(y-s*0.85)}Z`
-    : `M${f(x)} ${f(y-s*1.35)}L${f(x+s*1.35)} ${f(y)}L${f(x)} ${f(y+s*1.35)}L${f(x-s*1.35)} ${f(y)}Z`;
-  return `<path class="tcmk" d="${d}" fill="${color}" stroke="${color}"></path>`;
-}
+const tcTicks = chTicks;   // the shared chart helpers (the Charts block above)
+const tcFmt = chFmt;
+const tcMarkSVG = (mark, x, y, s, color) => chMark(mark, x, y, s, color, "tcmk");
 const tcKeySVG = st => `<svg class="tckey" width="30" height="12" viewBox="0 0 30 12" aria-hidden="true" focusable="false"><line x1="1" y1="6" x2="29" y2="6" stroke="${st.color}" stroke-width="2.2" ${st.dash?`stroke-dasharray="${st.dash}"`:""}></line>${tcMarkSVG(st.mark, 15, 6, 3.6, st.color)}</svg>`;
 let TC_VM=null;   // the chart as last drawn, for its hover panel (this page's memory only)
 function tcChartSVG(res){
@@ -9732,9 +10246,7 @@ function tcChartSVG(res){
     const lastI=s.pts.map(p=>p.v!==null).lastIndexOf(true);
     if(lastI>=0){ const max=nar?11:26, t=s.short.length>max?s.short.slice(0,max-1)+"…":s.short; labels.push({y:y(s.pts[lastI].v)+4, x:x(lastI)+9, t, color:s.style.color}); }
   });
-  labels.sort((a,b)=>a.y-b.y);
-  for(let i=1;i<labels.length;i++) if(labels[i].y-labels[i-1].y<14) labels[i].y=labels[i-1].y+14;
-  const over=labels.length ? labels[labels.length-1].y-(H-B+4) : 0; if(over>0) labels.forEach(l=>{ l.y-=over; });
+  chSpread(labels, 14, H-B+4);
   for(const l of labels) g+=`<text class="tclab" x="${Math.min(l.x, W-R+9).toFixed(1)}" y="${l.y.toFixed(1)}" fill="${l.color}">${esc(l.t)}</text>`;
   TC_VM={series, years, unit, mlabel};
   const title=`${mlabel}, ${years[0]} to ${years[years.length-1]}: ${series.map(s=>s.name).join(", ")}`;
@@ -9808,7 +10320,7 @@ function tcResultsHTML(){
   let h=rb+fetched;
   if(res.refreshRefused) h+=`<div class="info" id="tcRefreshNote" role="status"><span>${esc(res.refreshRefused)}</span></div>`;
   if(!res.carriers.length) return h+`<div class="empty" id="tcNone"><p><b>S&amp;P returned no premiums for this line and state in ${esc(res.year)}.</b> That isn't proof that none were written. Check the line, the state and the year: statements for a year come in during the spring after it.</p></div>`+tcNotesHTML(res);
-  h+=tcTilesHTML(res)+tcChartHTML(res);
+  h+=tcTilesHTML(res)+tcChartHTML(res)+tcScatterHTML(res);
   const exp=`<span class="inline"><button type="button" class="btn sm" data-act="tc-export" data-fmt="csv">Export CSV</button><button type="button" class="btn sm" data-act="tc-export" data-fmt="xlsx">Export XLSX</button></span>`;
   h+=`<section class="snblk" id="tcRanked" aria-labelledby="tcRankH"><div class="blk-h"><h3 id="tcRankH">Top carriers in ${esc(res.year)}</h3>${exp}</div><p class="t2" id="tcShown">${esc(tcShownText(res))}</p>`;
   if(res.cut) h+=`<div class="info" id="tcCut" role="status"><span>${esc(`Showing the largest ${count(res.carriers.length)} of ${count(res.total)} ${res.by==="group"?"carriers":"companies"}. Shares and the cumulative share are of the whole market; sorting the table reorders only these ${count(res.carriers.length)}.`)}</span></div>`;
@@ -9947,13 +10459,7 @@ function tcTipShow(el, ev){
   const tip=document.getElementById("tcTip"), box=document.getElementById("tcChartBox"), V=TC_VM; if(!tip || !box || !V) return;
   const s=V.series.find(x=>x.k===el.dataset.tcpt), p=s&&s.pts[+el.dataset.i]; if(!p || p.v===null) return;
   tip.innerHTML=`<b>${esc(s.name)}</b> <p>${esc(`${V.mlabel}, ${p.year}: ${tcFmt(V.unit, p.v)}`)}</p> ${p.extra?`<p class="t2">${esc(p.extra)}</p>`:""}`; tip.hidden=false;
-  const G=box.getBoundingClientRect(), r=el.getBoundingClientRect(), tw=tip.offsetWidth, th=tip.offsetHeight, mouse=ev&&isNum(ev.clientX);
-  const ax=mouse?ev.clientX:r.left+r.width/2, ay=mouse?ev.clientY:r.top+r.height/2;
-  let x=ax-G.left+14, y=ay-G.top+14;
-  if(x+tw>G.width) x=Math.max(0, ax-G.left-tw-14);
-  if(x+tw>G.width) x=Math.max(0, G.width-tw);
-  if(y+th>G.height) y=Math.max(0, ay-G.top-th-14);
-  tip.style.left=x+"px"; tip.style.top=y+"px";
+  chTipPlace(tip, box, el, ev);
 }
 function tcTipHide(){ const tip=document.getElementById("tcTip"); if(tip) tip.hidden=true; }
 const tcPtOf = e => e.target.closest && e.target.closest("#tcSvg [data-tcpt]");
