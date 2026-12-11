@@ -677,6 +677,8 @@ The address is a setting, never part of this repository. Only a plain `https://`
 
 **What is shared.** Only a company's name, and only in the browser, when someone clicks a link in the tracker. The name travels after the `#` in the address, which browsers don't send to any server. The page takes it out of the address at once, keeps it in the open page only and never tells Claude about it. This site sends nothing back to the tracker and never contacts it. The link format is `#statutory?find=NAME`, `#profile?find=NAME` or `#combination?find=NAME`, with NAME percent-encoded.
 
+**Front door.** When the tracker's address is set, Corp Dev logins see a front door after they sign in: two choices, **Deal desk** (your team's deal tracker, in a new tab) and **SNL lookup** (this site, at the view used last). It shows on the site's bare address and at `#home`. Any address that names a view, such as a bookmark or a link from the tracker, goes straight to that view, and other logins never see the front door. To get back to it, choose **Home** at the start of the tabs or the site title. The tracker still has its own sign-in, and this site still never contacts it: the front door is only a link.
+
 ## The first live search
 
 After step 5:

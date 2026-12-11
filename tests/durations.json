@@ -102,6 +102,7 @@
  "web/filingsdetail_slides.test.cjs": 5,
  "web/followups.test.cjs": 5,
  "web/formcompare.test.cjs": 61,
+ "web/frontdoor.test.cjs": 30,
  "web/groupsearch.test.cjs": 14,
  "web/guardrail.test.cjs": 22,
  "web/history.test.cjs": 55,
