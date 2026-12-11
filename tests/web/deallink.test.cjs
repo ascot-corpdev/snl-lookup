@@ -80,14 +80,14 @@ const NAME="Calloway Zed", ENC=encodeURIComponent(NAME);
   const style=await p.evaluate(()=>{ const a=getComputedStyle(document.getElementById("dealDesk")), tab=getComputedStyle(document.querySelector('nav.tabs a[data-view="filings"]')); return {w:a.fontWeight, tw:tab.fontWeight, d:a.textDecorationLine, c:a.color, tc:tab.color}; });
   ok("it looks like a link out, not a tab: plain weight, underlined, another colour", style.w!==style.tw && /underline/.test(style.d) && style.c!==style.tc, style);
   let geo=await t.nav(), desk=geo.find(x=>x.id==="dealDesk"), tabs=geo.filter(x=>x.id!=="dealDesk");
-  ok("1440: the nine tabs and the link on one row, the link at the right end, nothing overlapping, no sideways scroll", geo.length===10 && new Set(geo.map(x=>Math.round(x.t))).size===1 && desk.l>=Math.max(...tabs.map(x=>x.r)) && geo.every(x=>x.l>=0 && x.r<=1440) && !overlaps(geo) && await t.noScroll(), geo);
+  ok("1440: Home, the nine tabs and the link on one row, the link at the right end, nothing overlapping, no sideways scroll", geo.length===11 && new Set(geo.map(x=>Math.round(x.t))).size===1 && desk.l>=Math.max(...tabs.map(x=>x.r)) && geo.every(x=>x.l>=0 && x.r<=1440) && !overlaps(geo) && await t.noScroll(), geo);
   await p.click('nav.tabs a[data-view="statutory"]'); await p.waitForTimeout(300);
   ok("changing view keeps the link, and it never becomes the open view", await p.isVisible("#dealDesk") && (await p.getAttribute("#dealDesk","aria-current"))===null && (await p.$$('nav.tabs a[aria-current="page"]')).length===1);
   await p.screenshot({path:OUTDIR+"/deallink-nav-1440.png"});
   await p.setViewportSize({width:390,height:844}); await p.waitForTimeout(200);
   geo=await t.nav(); desk=geo.find(x=>x.id==="dealDesk"); tabs=geo.filter(x=>x.id!=="dealDesk");
-  ok("390: every tab and the link whole and in sight, none overlapping, the link on a row of its own below the tabs, no sideways scroll", geo.length===10 && geo.every(x=>x.l>=0 && x.r<=390) && !overlaps(geo) && desk.t>=Math.max(...tabs.map(x=>x.b))-0.5 && await t.noScroll(), geo);
-  ok("390: the tabs keep their rows as before", new Set(tabs.map(x=>Math.round(x.t))).size===2, tabs.map(x=>x.t));
+  ok("390: every tab and the link whole and in sight, none overlapping, the link on a row of its own below the tabs, no sideways scroll", geo.length===11 && geo.every(x=>x.l>=0 && x.r<=390) && !overlaps(geo) && desk.t>=Math.max(...tabs.map(x=>x.b))-0.5 && await t.noScroll(), geo);
+  ok("390: Home and the tabs take three rows (Home, the front door's way back, is the tenth item)", new Set(tabs.map(x=>Math.round(x.t))).size===3, tabs.map(x=>x.t));
   await p.screenshot({path:OUTDIR+"/deallink-nav-390.png"});
   // clicking it opens a new tab; this page asks nothing of the tracker (the new tab's request is the browser's own)
   const [popup]=await Promise.all([t.ctx.waitForEvent("page"), p.click("#dealDesk")]); await popup.waitForLoadState().catch(()=>{});
