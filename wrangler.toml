@@ -2,7 +2,7 @@
 # Deploy from the repository root with: npx wrangler deploy
 # The site is then at https://snl-lookup.<your workers.dev subdomain>.workers.dev
 #
-# Its settings (TEAM_DOMAIN, POLICY_AUD, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, optional ORG_NAME) are not in this
+# Its settings (TEAM_DOMAIN, POLICY_AUD, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, optional ORG_NAME and DEAL_DESK_URL) are not in this
 # file, because the repository is public: set each with `npx wrangler secret put NAME`. A deploy never removes them.
 name = "snl-lookup"
 main = "worker/index.js"
