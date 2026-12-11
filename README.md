@@ -6,7 +6,7 @@ A small web app for a Strategy & Corporate Development team at an insurer. It an
 - **Snapshot:** pick one company or a whole group and the last 1, 3 or 5 years, and see its filings on one page: headline counts, a map by state, rate changes over time, filings by year and type, the latest form and rule filings, and the approximate time with the regulator. It is worked out in the browser from one ordinary filings search, which is saved, so reopening a snapshot costs nothing.
 - **Ask Claude:** a panel that opens over either view. Type a question in plain English. Claude is told what is on your screen (the filings search or the statutory figures), searches filings, reads the documents, and answers with page citations, its sources and a comparison table you can export to CSV or Excel. Under every finished answer, **Export to Word** downloads the question, answer, table and numbered sources as one Word document, **Export to PowerPoint** makes the same as slides on your team's template (the one the Profile view uses), and **Copy answer** copies the same so it pastes into an email or a memo with the table intact. Both files are made in your browser; nothing is uploaded and Claude isn't asked again. The panel also lists your own questions from the last 30 days under "Past answers".
 - **Earnings:** choose a quarter and find, for each company on the team's earnings watchlist, the 10-Q (10-K) and the earnings 8-K from the SEC, and the financial supplement and investor presentation from its investor pages; download them one at a time or as one zip. It does in the site what the owner's desktop script does, as far as a site can (step 14).
-- **Statutory:** direct and net premiums written by line and state, policyholder surplus, and the loss, loss and LAE, expense and combined ratios by NAIC company or group code, with peers side by side. This view is built and waiting: it goes live when the Snowflake secrets are set (step 7).
+- **Statutory:** direct and net premiums written by line and state, policyholder surplus, and the loss, loss and LAE, expense and combined ratios by NAIC company or group code, with peers side by side. This view is built and waiting: it goes live when the Snowflake secrets are set (step 7). Your team's deal tracker can open this view with a company's name already in Find by name (see step 18).
 
 It is a standalone app with its own repository and its own Supabase project. It never stores or sends deal, banker or pipeline information. Claude sees only the question typed and what S&P returns.
 
@@ -461,7 +461,7 @@ On the site, a Corp Dev login chooses companies and states in the search form an
 
 ### 10. Company profiles (optional)
 
-The **Profile** view builds a company profile as a PowerPoint file on your team's own template, with charts and tables you can edit: cover, executive summary, premium, lines and states, underwriting, earnings, balance sheet, capital, reserves, accident years, reinsurance, recent rate and form filings in detail (at a glance, rate changes, the rate map, new products and market moves, the latest form and rule filings, every state, and time with the regulator), and key diligence questions. The template is kept in private storage, never in this repository. A built profile is made in the browser and is never stored on the server.
+The **Profile** view builds a company profile as a PowerPoint file on your team's own template, with charts and tables you can edit: cover, executive summary, premium, lines and states, underwriting, earnings, balance sheet, capital, reserves, accident years, reinsurance, recent rate and form filings in detail (at a glance, rate changes, the rate map, new products and market moves, the latest form and rule filings, every state, and time with the regulator), and key diligence questions. The template is kept in private storage, never in this repository. A built profile is made in the browser and is never stored on the server. A link from your team's deal tracker can open this view with the company's name already in Find by name; you choose the match (step 18).
 
 1. **SQL editor:** run `supabase/migrations/0004_profile_template.sql`. It adds a private storage bucket for the template. Any login can read it; only Corp Dev logins can change it.
 2. Deploy the function:
@@ -643,7 +643,7 @@ With all lines the map uses premiums by state, already fetched. To narrow it by 
 
 **Line pies.** Under the map, two pie charts show direct premiums written by line: our company on its own and the pro forma, for the year and lines shown on the map. With no state pinned they cover all states, from premiums by line, and cost nothing more. Click a state to see that state's lines instead; this needs premiums by state and line (`dpw_by_state_line`) mapped in Field set-up on the Statutory view, and the page fetches that year's rows for each side as soon as the state is pinned. The same line has the same colour in both pies: the six largest in the pro forma, then "Other". Lines at zero or below are never drawn; they are listed under the pie. A pie is not drawn when its side's figures are missing or cut short, and the page says why. The table under the pies gives each line's $M, share and change in share, and "Export lines CSV" or "Export lines XLSX" downloads it with the state, year and lines written in the file.
 
-**What is kept and sent.** Two ordinary statutory look-ups, one for each side, each saved for that company or group as on the Statutory view. The two are added up in the browser. Nothing that pairs your company with a target is saved, listed, remembered by the browser or sent to Claude, and the view takes no deal terms. The map's look-ups are one side and one year each; the map's choices stay in the page and are never saved. Other logins don't see the tab.
+**What is kept and sent.** Two ordinary statutory look-ups, one for each side, each saved for that company or group as on the Statutory view. The two are added up in the browser. Nothing that pairs your company with a target is saved, listed, remembered by the browser or sent to Claude, and the view takes no deal terms. The map's look-ups are one side and one year each; the map's choices stay in the page and are never saved. Other logins don't see the tab. A link from your team's deal tracker can put a company's name in the target's Find by name box (never the base's); the matches show and you choose (step 18).
 
 ### 17. Screener (Corp Dev only, needing no set-up)
 
@@ -660,6 +660,22 @@ The **Screener** tab finds companies that fit a description across every company
 **Fill in the form from a description.** At the top of the tab, describe the companies you are looking for (up to 600 characters) and choose **Fill in the form**. Claude turns the description into the form's year, states, lines, filters, growth, group and sort; the page fills in the form and shows Claude's notes, including any assumption it made for a vague word such as "small" and anything the Screener can't express, such as ownership or ratings. It never runs the screen: check the filters, change anything, then choose **Run screen**. If the form already holds a screen, a description such as "make it Texas instead" changes it. **Start over** clears the box and the form. The function checks Claude's answer before the form sees it: states, line names and figures it doesn't take are left out and named in a note. A fill counts as one of the login's questions for the day (`CHAT_DAILY_LIMIT`) and needs the Anthropic key (step 6); without it the form still works by hand.
 
 **What is kept and sent.** Nothing about a screen is saved: not the description, the criteria or the result, not in the database, the browser's storage or a log line (the log says only that a screen or a fill ran, how many filters, how long and how many rows). The description goes to Claude (Anthropic) only when **Fill in the form** is chosen, with S&P's line names for the year and the filters already in the form; nothing else goes. The fill is counted as one of the day's questions by a row that holds a fixed title and the cost, never the text; that row shows in Past answers as "Screener: form filled in by Claude". Running the screen itself involves no Claude. The last result stays in the open page only. Ask Claude is told nothing about this view. Other logins don't see the tab, and the functions refuse them.
+
+### 18. Link to the deal tracker (optional)
+
+Corp Dev logins can see a **Deal desk** link after the tabs that opens your team's deal tracker in a new tab. Your team's deal tracker can also open this site at a company. Its links put the company's name in the Find by name box of the Statutory, Profile or Combination view (Combination: the target), and you choose the match.
+
+1. **Cloudflare sign-on (step 4a):** set the tracker's address on the Worker. The command asks for the value, an address starting `https://`.
+
+   ```bash
+   npx wrangler secret put DEAL_DESK_URL
+   ```
+
+2. **GitHub Pages (step 4):** in **Settings > Secrets and variables > Actions > Variables**, add `DEAL_DESK_URL` with the same address, then run the "Deploy site to GitHub Pages" workflow.
+
+The address is a setting, never part of this repository. Only a plain `https://` address of up to 300 characters, with no user name or password in it, shows the link. Anything else shows nothing. Other logins never see the link.
+
+**What is shared.** Only a company's name, and only in the browser, when someone clicks a link in the tracker. The name travels after the `#` in the address, which browsers don't send to any server. The page takes it out of the address at once, keeps it in the open page only and never tells Claude about it. This site sends nothing back to the tracker and never contacts it. The link format is `#statutory?find=NAME`, `#profile?find=NAME` or `#combination?find=NAME`, with NAME percent-encoded.
 
 ## The first live search
 
