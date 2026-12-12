@@ -696,7 +696,7 @@ export function digestTables(_clock: Clock) {
 
 // ---------- Cloudflare sign-on (snl-signin): a made-up Access team, its keys, and Supabase users in memory ----------
 
-const b64u = (b: Uint8Array | string) => btoa(typeof b === "string" ? b : String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const b64u = (b: Uint8Array | string) => btoa(String.fromCharCode(...(typeof b === "string" ? new TextEncoder().encode(b) : b))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");   // text as UTF-8, as JSON in a token is
 
 /** A made-up Cloudflare Access team: RSA key pairs made here, the certs address they are published at, and tokens
     signed the way Access signs its application tokens. Every name and address is made up. */
@@ -740,25 +740,49 @@ export async function accessTeam(team = "team.example.cloudflareaccess.com", aud
 export type AccessTeam = Awaited<ReturnType<typeof accessTeam>>;
 
 /** Supabase's users and profiles in memory, behind the SigninStore interface snl-signin uses. Sessions carry a
-    refresh token, as real ones do, so tests can prove it never leaves the function. */
+    refresh token, as real ones do, so tests can prove it never leaves the function. Users carry app_metadata (meta),
+    merged on every change as Supabase merges it. failOnce: names of calls ("setMeta", "moveUser", "mint:<address>",
+    "createUser") that fail the next time they are made. */
 export function memorySignin(clock: Clock) {
-  type U = { id: string; email: string; password: string; confirmed: boolean };
+  type U = { id: string; email: string; password: string; confirmed: boolean; meta: Record<string, unknown> };
   let seq = 0;
+  const view = (u: U | null | undefined) => (u ? { id: u.id, email: u.email, meta: structuredClone(u.meta) } : null);
+  const once = (name: string, what: string) => { const i = s.failOnce.indexOf(name); if (i >= 0) { s.failOnce.splice(i, 1); const e = new Error(`made-up ${what} failure`); e.name = what; throw e; } };
   const s = {
     users: new Map<string, U>(), profiles: new Map<string, { id: string; username: string; display_name: string; role: string }>(),
-    log: [] as string[], fail: "" as "" | "create" | "mint" | "profile" | "save",
+    log: [] as string[], fail: "" as "" | "create" | "mint" | "profile" | "save", failOnce: [] as string[],
     minted: [] as { userId: string; accessToken: string; refreshToken: string }[],
-    addUser(email: string, id?: string) { const u = { id: id ?? `00000000-0000-4000-8000-${String(++seq).padStart(12, "0")}`, email, password: "old", confirmed: true }; s.users.set(u.id, u); return u; },
+    addUser(email: string, id?: string, meta: Record<string, unknown> = { provider: "email" }) { const u = { id: id ?? `00000000-0000-4000-8000-${String(++seq).padStart(12, "0")}`, email, password: "old", confirmed: true, meta: { ...meta } }; s.users.set(u.id, u); return u; },
     byEmail(email: string) { return [...s.users.values()].find((u) => u.email === email) ?? null; },
-    async ensureUser(email: string) {
-      s.log.push("ensureUser");
+    async findUser(email: string) { await Promise.resolve(); return view(s.byEmail(email.toLowerCase())); },
+    async userById(id: string) { return view(s.users.get(id)); },
+    async allUsers() { return [...s.users.values()].map((u) => view(u)!); },
+    async createUser(email: string, meta: Record<string, unknown>) {
+      s.log.push("createUser");
       if (s.fail === "create") throw new Error("made-up create failure");
-      if (s.byEmail(email)) return;
-      const u = s.addUser(email); u.password = crypto.randomUUID() + crypto.randomUUID();
+      once("createUser", "create_user");
+      await new Promise((r) => setTimeout(r, 1));   // lets two first sign-ins at once overlap
+      if (s.byEmail(email)) return null;
+      const u = s.addUser(email, undefined, { provider: "email", ...meta }); u.password = crypto.randomUUID() + crypto.randomUUID();
+      return view(u);
+    },
+    async setMeta(id: string, meta: Record<string, unknown>) {
+      s.log.push("setMeta");
+      once("setMeta", "set_meta");
+      Object.assign(s.users.get(id)!.meta, meta);
+    },
+    async moveUser(id: string, email: string, meta: Record<string, unknown>) {
+      s.log.push("moveUser");
+      once("moveUser", "move_user");
+      if ([...s.users.values()].some((x) => x.email === email && x.id !== id)) throw new Error("email_exists");
+      const u = s.users.get(id)!; u.email = email; u.confirmed = true;
+      if (s.failOnce.includes("moveUser:meta")) s.failOnce.splice(s.failOnce.indexOf("moveUser:meta"), 1);   // half applied: the address, not the metadata
+      else Object.assign(u.meta, meta);
     },
     async mint(email: string) {
       s.log.push("mint");
       if (s.fail === "mint") throw new Error("made-up mint failure");
+      once("mint:" + email, "verify");
       const u = s.byEmail(email);
       if (!u) throw new Error("no such user");
       const m = { userId: u.id, accessToken: `access-${u.id}-${s.minted.length + 1}`, refreshToken: `refresh-SECRET-${s.minted.length + 1}` };

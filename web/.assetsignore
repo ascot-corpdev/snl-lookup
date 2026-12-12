@@ -1,0 +1,5 @@
+# Files under web/ that the Cloudflare Worker must never serve as they are (wrangler deploy leaves them out).
+# config.js is written by the Worker from its settings; the copy in the repository is only for the GitHub Pages
+# workflow and local runs.
+config.js
+.assetsignore
