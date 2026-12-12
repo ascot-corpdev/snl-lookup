@@ -239,7 +239,7 @@ supabase functions deploy snl-signin --no-verify-jwt
 supabase secrets set ALLOWED_ORIGIN=https://YOUR_GITHUB_ORG.github.io,https://snl-lookup.YOUR_SUBDOMAIN.workers.dev
 ```
 
-**8. Keep your history.** Past answers, recent searches and saved things belong to your existing login. Point it at your real email address before your first Cloudflare sign-in, so that sign-in lands on the same login (and moves it to an address no mailbox receives). Do the same for any colleague whose history should be kept. If that person has already signed in through Cloudflare, the command refuses and says which login they have. The `logins` commands here need `SUPABASE_URL` and `SUPABASE_SECRET_KEY` set as in step 2.
+**8. Keep your history.** Past answers, recent searches and saved things belong to your existing login. Before your first Cloudflare sign-in, give it to your email address with the command below, so that sign-in lands on the same login. The login goes straight under an address no mailbox receives, never your real one, and from then on signs in through Cloudflare only: its username and password no longer work on the GitHub Pages copy. Do the same for any colleague whose history should be kept. If that person has already signed in through Cloudflare, the command refuses and says which login they have. The `logins` commands here need `SUPABASE_URL` and `SUPABASE_SECRET_KEY` set as in step 2.
 
 ```bash
 npm run logins -- link YOUR_USERNAME YOUR_EMAIL
@@ -261,7 +261,7 @@ npm run logins -- retire-passwords --apply
 supabase secrets set ALLOWED_ORIGIN=https://snl-lookup.YOUR_SUBDOMAIN.workers.dev
 ```
 
-Then run `delete from auth.sessions;` once in the SQL editor: it ends any password session still open, and people on Cloudflare are signed in again by themselves. Optionally switch GitHub Pages off (Settings > Pages). The logins made by Cloudflare sign-on are kept by `retire-passwords`. After this, once `npm run logins -- moves` says the move is complete, the only way to get a new session is `snl-signin`, which gives one only for a sign-in Cloudflare signed for this application.
+Then run `delete from auth.sessions;` once in the SQL editor: it ends any password session still open, and people on Cloudflare are signed in again by themselves. Optionally switch GitHub Pages off (Settings > Pages). The logins made by Cloudflare sign-on, and those given to someone with `link`, are kept by `retire-passwords`. After this, once `npm run logins -- moves` says the move is complete, the only way to get a new session is `snl-signin`, which gives one only for a sign-in Cloudflare signed for this application.
 
 **Adding a person:** add their email address to the Access policy. Their login and profile are made at their first sign-in.
 

@@ -9,11 +9,13 @@
 //   node scripts/logins.mjs remove <username>
 //   node scripts/logins.mjs list
 //
-// Cloudflare sign-on (README, Cloudflare sign-on). People sign in through Cloudflare with their email address, and
-// the first sign-in with an address lands on the Supabase user that has it:
-//   node scripts/logins.mjs link <username> <email>               point an existing login at a real email address, so
-//                                                                 its past answers, recent searches and saved things
-//                                                                 stay with that person when they sign in through Cloudflare
+// Cloudflare sign-on (README, Cloudflare sign-on). People sign in through Cloudflare with their email address:
+//   node scripts/logins.mjs link <username> <email>               give an existing login to the person with that address,
+//                                                                 so its past answers, recent searches and saved things
+//                                                                 stay with them when they sign in through Cloudflare. The
+//                                                                 login goes straight under that person's sign-on address
+//                                                                 (below), never their real one, and then signs in through
+//                                                                 Cloudflare only
 //   node scripts/logins.mjs retire-passwords [--apply]            once everyone has moved: removes the logins still on
 //                                                                 made-up addresses (username@USERNAME_DOMAIN), and gives
 //                                                                 every other login a new password nobody is told.
@@ -110,21 +112,28 @@ async function link(username, address) {
   if (!p) throw new Error(`No login called "${username}".`);
   const { data: got, error: gErr } = await sb.auth.admin.getUserById(p.id);
   if (gErr) throw gErr;
-  if ((got?.user?.email || "").toLowerCase() === to) { console.log(`${username} is already linked to ${to}. Nothing changed.`); return; }
+  const me = got?.user || {}, cf = cfAddress(to);
+  if (isSignOn(me) && (me.email || "").toLowerCase() === cf && me.app_metadata?.snl_email === to) { console.log(`${username} is already linked to ${to}. Nothing changed.`); return; }
+  if (isSignOn(me)) throw new Error(`${username} already signs in through Cloudflare with another address. Nothing changed.`);
+  const users = await allUsers();
   // The person may already have a login of their own from Cloudflare sign-on (under an address no mailbox receives).
   // Sign-on would keep using that one, so linking another would leave this one unused.
-  const own = (await allUsers()).find((u) => isSignOn(u) && (u.email || "").toLowerCase() === cfAddress(to) && u.app_metadata?.snl_email === to);
+  const own = users.find((u) => u.id !== p.id && (u.email || "").toLowerCase() === cf);
   if (own) {
     const { data: op } = await sb.from("profiles").select("username").eq("id", own.id).maybeSingle();
     throw new Error(`The person with ${to} already signs in through Cloudflare with a login of their own (${op?.username || "no username yet"}). Nothing changed. Remove that login first if it has nothing worth keeping (remove <its username>), then run this again.`);
   }
-  const { error } = await sb.auth.admin.updateUserById(p.id, { email: to, email_confirm: true });
+  // A login still under the person's real address (made before sign-in hardening) would be left unused as well.
+  if (users.some((u) => u.id !== p.id && (u.email || "").toLowerCase() === to)) throw new Error(`Another login already has ${to} (perhaps that person signed in through Cloudflare before this was run). Nothing changed. Remove that login first if it has nothing worth keeping (remove <its username>), then run this again.`);
+  // Straight to the address sign-on uses for this person, with sign-on's mark: never the real address, so the login
+  // is never reachable by email. An admin change of address sends no email.
+  const { error } = await sb.auth.admin.updateUserById(p.id, { email: cf, email_confirm: true, app_metadata: { snl_signon: "cloudflare", snl_email: to, snl_signon_first: new Date().toISOString() } });
   if (error) {
-    if (error.code === "email_exists" || /already (been )?registered|already exists/i.test(error.message || "")) throw new Error(`Another login already has ${to} (perhaps that person signed in through Cloudflare before this was run). Nothing changed. Remove that login first if it has nothing worth keeping (remove <its username>), then run this again.`);
+    if (error.code === "email_exists" || /already (been )?registered|already exists/i.test(error.message || "")) throw new Error(`Another login already has ${to}'s sign-on address (perhaps that person signed in through Cloudflare before this was run). Nothing changed. Remove that login first if it has nothing worth keeping (remove <its username>), then run this again.`);
     throw error;
   }
   console.log(`Linked ${username} to ${to}. When that person signs in through Cloudflare with this address, they keep this login's past answers, recent searches and saved things.`);
-  console.log(`Until you run retire-passwords, this login can still sign in to the GitHub Pages copy, now with ${to} in the username box and the same password.`);
+  console.log(`From now on this login signs in through Cloudflare only: its username no longer works on the GitHub Pages copy, and no code or link can be emailed for it.`);
 }
 
 async function allUsers() {
@@ -140,9 +149,9 @@ async function allUsers() {
 }
 
 /** The sign-in address Cloudflare sign-on gives a person's login (as supabase/functions/_shared/access.ts makes it). */
-const cfAddress = (address) => `cf-${createHash("sha256").update(String(address).trim().toLowerCase()).digest("hex").slice(0, 56)}@${domain}`;
-/** A login Cloudflare sign-on made or moved: a cf-... address at USERNAME_DOMAIN with sign-on's mark. */
-const isSignOn = (u) => /^cf-[0-9a-f]{56}@/.test((u.email || "").toLowerCase()) && (u.email || "").toLowerCase().endsWith("@" + domain) && u.app_metadata?.snl_signon === "cloudflare";
+const cfAddress = (address) => `cf-${createHash("sha256").update(String(address).trim().toLowerCase()).digest("hex").slice(0, 56)}@${domain.trim().toLowerCase()}`;
+/** A login Cloudflare sign-on made, moved or `link` gave: a cf-... address at USERNAME_DOMAIN with sign-on's mark. */
+const isSignOn = (u) => /^cf-[0-9a-f]{56}@/.test((u.email || "").toLowerCase()) && (u.email || "").toLowerCase().endsWith("@" + domain.trim().toLowerCase()) && u.app_metadata?.snl_signon === "cloudflare";
 
 async function retirePasswords(apply) {
   const { data: profiles, error } = await sb.from("profiles").select("id,username,role");

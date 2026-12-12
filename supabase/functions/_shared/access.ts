@@ -222,14 +222,16 @@ export type AuthUser = { id: string; email: string; meta: Meta };
 
 /** Everything sign-on needs from Supabase, behind one small interface so tests can use a stand-in. */
 export interface SigninStore {
-  /** The Supabase user with this sign-in address, or null. */
-  findUser(authEmail: string): Promise<AuthUser | null>;
+  /** The Supabase users with these sign-in addresses (null where none), from one listing of the users. */
+  findUsers(authEmails: string[]): Promise<(AuthUser | null)[]>;
   userById(id: string): Promise<AuthUser | null>;
   /** Every Supabase user (for the counts in the status action). */
   allUsers(): Promise<AuthUser[]>;
   /** Creates a confirmed user with this sign-in address, a long random password nobody knows and this app_metadata.
       null when a user with the address already exists (two first sign-ins at once). */
   createUser(authEmail: string, meta: Meta): Promise<AuthUser | null>;
+  /** Removes a user this request has just made and that is not needed after all (it has no profile yet). */
+  deleteUser(id: string): Promise<void>;
   /** Merges these keys into the user's app_metadata. */
   setMeta(id: string, meta: Meta): Promise<void>;
   /** Gives the user (same id) this sign-in address, confirmed and without sending any email, and merges this
@@ -309,21 +311,43 @@ async function findLogin(store: SigninStore, email: string, env: Env, nowMs: num
   const sameId = (m: Minted, id: string) => { if (m.userId !== id) throw named("login_mismatch"); return m; };
   const mark = (u: AuthUser | null): Meta => ({ snl_signon: "cloudflare", snl_email: email, ...(u?.meta.snl_signon_first ? {} : { snl_signon_first: new Date(nowMs).toISOString() }) });
 
-  const user = await store.findUser(authEmail);
+  // One listing of the users answers both lookups.
+  const [user, legacy] = await store.findUsers([authEmail, email]);
   if (user) return ours(user) ? { minted: sameId(await store.mint(authEmail), user.id) } : NOT_OURS;
 
-  const legacy = await store.findUser(email);
   if (legacy) {
     if (atUsernameDomain(legacy.email, env)) return USERNAME_LOGIN;
     if (legacy.meta.snl_signon !== undefined && !ours(legacy)) return NOT_OURS;
     return { minted: sameId(await moveAndMint(store, legacy, email, authEmail, mark(legacy), ours), legacy.id) };
   }
 
-  let made = await store.createUser(authEmail, mark(null));
-  if (!made) made = await store.findUser(authEmail);   // made by another sign-in at the same moment
+  const firstMark = mark(null);
+  let made = await store.createUser(authEmail, firstMark);
+  const createdHere = !!made;
+  // Another first sign-in at the same moment may have made this person's login and, minting having failed there, put
+  // it under their real address: then that login is theirs, and the one just made (no profile, nothing saved) goes.
+  const twinOf = async (twin: AuthUser | null) => twin && twin.email === email && ours(twin) ? { minted: sameId(await moveAndMint(store, twin, email, authEmail, mark(twin), ours), twin.id) } : null;
+  if (made) {
+    const [twin] = await store.findUsers([email]);
+    if (twin && ours(twin)) { await store.deleteUser(made.id); return (await twinOf(twin))!; }
+  } else {
+    // "already exists": made by another sign-in at the same moment. Look again, at both addresses.
+    const [again, twin] = await store.findUsers([authEmail, email]);
+    made = again;
+    if (!made) { const t = await twinOf(twin); if (t) return t; }
+  }
   if (!made) throw named("no_user");
   if (!ours(made)) return NOT_OURS;
-  return { minted: sameId(await store.mint(authEmail), made.id) };
+  if (!createdHere) return { minted: sameId(await store.mint(authEmail), made.id) };
+  try { return { minted: sameId(await store.mint(authEmail), made.id) }; }
+  catch (e) {
+    // A login this request just made, but no session could be made for its new address: that same user (same id,
+    // mark kept) is put under the person's real address and signed in the old way. The next sign-in finds a marked
+    // login under the real address and tries the move again, as for a half-moved one. Never a second user.
+    console.error(`snl-signin: a login could not be moved to its new sign-in address (${why(e)}); signed in the old way, and it moves at the next sign-in`);
+    await store.moveUser(made.id, email, firstMark);
+    return { minted: sameId(await store.mint(email), made.id) };
+  }
 }
 
 /** Moves a login made before this change from the person's real address to their cf-... address, in place (same
@@ -437,7 +461,7 @@ export function supabaseSigninStore(env: Env, fetchFn?: typeof fetch, now: () =>
   };
   return {
     allUsers,
-    async findUser(authEmail) { return (await allUsers()).find((u) => u.email === authEmail.toLowerCase()) ?? null; },
+    async findUsers(authEmails) { const all = await allUsers(); return authEmails.map((e) => all.find((u) => u.email === e.toLowerCase()) ?? null); },
     async userById(id) {
       const { data, error } = await admin.auth.admin.getUserById(id);
       if (notFound(error)) return null;
@@ -449,6 +473,10 @@ export function supabaseSigninStore(env: Env, fetchFn?: typeof fetch, now: () =>
       if (error && exists(error)) return null;
       if (error || !data?.user) fail("create_user", error);
       return asUser(data!.user);
+    },
+    async deleteUser(id) {
+      const { error } = await admin.auth.admin.deleteUser(id);
+      if (error && !notFound(error)) fail("delete_user", error);
     },
     // app_metadata can only be written with the service key, never by the person. An admin change of address sends
     // no email; email_confirm marks the new address confirmed.

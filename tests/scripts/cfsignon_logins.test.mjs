@@ -6,6 +6,7 @@ import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const script = join(here, "../../scripts/logins.mjs");
@@ -27,7 +28,7 @@ const server = createServer((req, res) => {
     const url = new URL(req.url, "http://x"), body = raw ? JSON.parse(raw) : null;
     log.push({ method: req.method, path: url.pathname, query: Object.fromEntries(url.searchParams), body });
     const send = (status, doc) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(doc)); };
-    const view = (u) => ({ id: u.id, email: u.email, aud: "authenticated", role: "authenticated", app_metadata: {}, user_metadata: {}, created_at: "2026-11-13T12:00:00Z" });
+    const view = (u) => ({ id: u.id, email: u.email, aud: "authenticated", role: "authenticated", app_metadata: u.app_metadata || {}, user_metadata: {}, created_at: "2026-11-13T12:00:00Z" });
     if (url.pathname === "/auth/v1/admin/users" && req.method === "GET") {
       const page = +url.searchParams.get("page") || 1, per = +url.searchParams.get("per_page") || 50;
       return send(200, { users: [...users.values()].slice((page - 1) * per, page * per).map(view), aud: "authenticated" });
@@ -39,6 +40,8 @@ const server = createServer((req, res) => {
       if (body.email && [...users.values()].some((x) => x.email === body.email && x.id !== u.id)) return send(422, { code: "email_exists", error_code: "email_exists", msg: "A user with this email address has already been registered" });
       if (body.email) u.email = body.email;
       if (body.password) u.password = body.password;
+      if (body.app_metadata) u.app_metadata = { ...(u.app_metadata || {}), ...body.app_metadata };
+      if ("email_confirm" in body) u.confirmed = body.email_confirm;
       return send(200, view(u));
     }
     if (one && req.method === "DELETE") { users.delete(one[1]); profiles.delete(one[1]); return send(200, {}); }
@@ -68,9 +71,11 @@ ok("the usage line names the two new commands", usage.status === 0 && usage.out.
 
 // ---- link
 const linked = await run(["link", "corpdev1", " Owner@Calloway.Example "]);
-ok("link points the login at the real address, lower-cased and confirmed", linked.status === 0 && users.get(U1).email === "owner@calloway.example" && log.some((l) => l.method === "PUT" && l.body?.email === "owner@calloway.example" && l.body?.email_confirm === true), linked.out);
+// Since sign-in hardening: straight to the person's sign-on address with the mark, never the real address.
+const CF_OWNER = `cf-${createHash("sha256").update("owner@calloway.example").digest("hex").slice(0, 56)}@snl-lookup.local`;
+ok("link puts the login under the person's sign-on address (from the lower-cased address), confirmed, with sign-on's mark", linked.status === 0 && users.get(U1).email === CF_OWNER && users.get(U1).confirmed === true && users.get(U1).app_metadata?.snl_signon === "cloudflare" && users.get(U1).app_metadata?.snl_email === "owner@calloway.example" && typeof users.get(U1).app_metadata?.snl_signon_first === "string" && log.some((l) => l.method === "PUT" && l.body?.email === CF_OWNER && l.body?.email_confirm === true) && !log.some((l) => l.body?.email === "owner@calloway.example"), linked.out);
 ok("link keeps the same user, so history stays with it, and says so", users.has(U1) && profiles.get(U1)?.username === "corpdev1" && /keep this login's past answers, recent searches and saved things/.test(linked.out));
-ok("link says the password still works on the GitHub Pages copy until retired, with the address as the username", /can still sign in to the GitHub Pages copy, now with owner@calloway\.example in the username box/.test(linked.out));
+ok("link says the login now signs in through Cloudflare only", /signs in through Cloudflare only: its username no longer works on the GitHub Pages copy/.test(linked.out), linked.out);
 ok("link doesn't touch the password", users.get(U1).password === "known-" + U1);
 const again = await run(["link", "corpdev1", "owner@calloway.example"]);
 ok("linking again to the same address changes nothing", again.status === 0 && /already linked/.test(again.out) && log.filter((l) => l.method === "PUT").length === 1);
@@ -86,7 +91,7 @@ for (const [args, re] of [[["link", "nobody", "x@calloway.example"], /No login c
 const putsBefore = log.filter((l) => l.method === "PUT").length;
 const dry = await run(["retire-passwords"]);
 ok("retire-passwords without --apply only shows what it would do", dry.status === 0 && /corpdev2/.test(dry.out) && !/corpdev1\b.*snl-lookup/.test(dry.out) && /Nothing changed\. Run again with --apply/.test(dry.out) && users.size === 3 && !log.some((l) => l.method === "DELETE") && log.filter((l) => l.method === "PUT").length === putsBefore, dry.out);
-ok("it counts the logins with real addresses that keep everything", /2 logins with a real email address keep everything/.test(dry.out));
+ok("it counts the logins with real addresses that keep everything, and the linked login among the sign-on ones", /1 login with a real email address keep everything/.test(dry.out) && /1 login made by Cloudflare sign-on keep everything too/.test(dry.out), dry.out);
 const done_ = await run(["retire-passwords", "--apply"]);
 ok("with --apply: the login still on a made-up address is removed", done_.status === 0 && !users.has(U2) && !profiles.has(U2), done_.out);
 ok("with --apply: the linked and Cloudflare logins stay, each with a new long password nobody was shown", users.has(U1) && users.has(U3) && users.get(U1).password !== "known-" + U1 && users.get(U3).password !== "known-" + U3 && users.get(U1).password.length >= 60 && !done_.out.includes(users.get(U1).password) && !done_.out.includes(users.get(U3).password));

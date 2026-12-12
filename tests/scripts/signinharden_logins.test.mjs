@@ -50,6 +50,7 @@ const server = createServer((req, res) => {
       if (body.email && [...users.values()].some((x) => x.email === body.email && x.id !== u.id)) return send(422, { code: "email_exists", error_code: "email_exists", msg: "A user with this email address has already been registered" });
       if (body.email) u.email = body.email;
       if (body.password) u.password = body.password;
+      if (body.app_metadata) u.app_metadata = { ...u.app_metadata, ...body.app_metadata };
       return send(200, view(u));
     }
     if (one && req.method === "DELETE") { users.delete(one[1]); profiles.delete(one[1]); return send(200, {}); }
@@ -111,8 +112,26 @@ ok("the usage line names the moves command", usage.status === 0 && /\| moves/.te
   const before = writes();
   const r = await run(["link", "corpdev1", "Ada@Example.test"]);
   ok("link: an address whose person already has a sign-on login of their own is refused, naming that login, nothing changed", r.status === 1 && /already signs in through Cloudflare with a login of their own \(ada\)\. Nothing changed\./.test(r.out) && writes() === before && users.get(ID.cd1).email === "corpdev1@snl-lookup.local", r.out);
-  const ok2 = await run(["link", "corpdev1", "fay@example.test"]);
-  ok("link: an address with no sign-on login yet still links as before (moved at that person's first sign-in)", ok2.status === 0 && users.get(ID.cd1).email === "fay@example.test", ok2.out);
+  const ok2 = await run(["link", "corpdev1", " Fay@Example.test "]);
+  const put = log.filter((l) => l.method === "PUT").at(-1);
+  ok("link: the login goes straight to the person's cf address, confirmed, with the mark, in one admin update", ok2.status === 0 && users.get(ID.cd1).email === cf("fay@example.test") && put?.path === `/auth/v1/admin/users/${ID.cd1}` && JSON.stringify(Object.keys(put.body).sort()) === '["app_metadata","email","email_confirm"]' && put.body.email_confirm === true && put.body.app_metadata.snl_signon === "cloudflare" && put.body.app_metadata.snl_email === "fay@example.test" && !Number.isNaN(Date.parse(put.body.app_metadata.snl_signon_first)), { out: ok2.out, put });
+  ok("link: the real address is never written as a sign-in address, and no email-sending address is called", !log.some((l) => JSON.stringify(l.body ?? {}).includes('"email":"fay@example.test"')) && !log.some((l) => /otp|recover|invite|magiclink|generate_link/.test(l.path)));
+  ok("link: same id, same profile (username and role kept)", profiles.get(ID.cd1)?.username === "corpdev1" && profiles.get(ID.cd1)?.role === "corpdev");
+  ok("link: says it now signs in through Cloudflare only", /signs in through Cloudflare only/.test(ok2.out) && !/can still sign in to the GitHub Pages copy/.test(ok2.out), ok2.out);
+  const again = await run(["link", "corpdev1", "fay@example.test"]), n = writes();
+  ok("link: again to the same address changes nothing", again.status === 0 && /already linked to fay@example\.test/.test(again.out) && writes() === n, again.out);
+  const other = await run(["link", "corpdev1", "gus@example.test"]);
+  ok("link: a login already given to one address is never moved to another", other.status === 1 && /already signs in through Cloudflare with another address/.test(other.out) && users.get(ID.cd1).email === cf("fay@example.test") && writes() === n, other.out);
+  const old = await run(["link", "dev.half", "cleo.old@example.test"]);
+  ok("link: an address still held by an older login under the real address is refused, nothing changed", old.status === 1 && /Another login already has cleo\.old@example\.test/.test(old.out) && writes() === n, old.out);
+  const mv = await run(["moves"]);
+  ok("moves: a linked login counts as under an address no mailbox receives", /^3 logins are under an address no mailbox receives/m.test(mv.out) && !mv.out.includes("corpdev1"), mv.out);
+  const lst = await run(["list"]);
+  ok("list still shows the linked login by its username", lst.status === 0 && lst.out.includes("corpdev1"));
+  const dry = await run(["retire-passwords"]);
+  ok("retire-passwords keeps the linked login (it is a sign-on login now)", /3 logins made by Cloudflare sign-on keep everything too/.test(dry.out) && !/corpdev1/.test(dry.out.split("keep everything")[0]), dry.out);
+  const rm = await run(["remove", "corpdev1"]);
+  ok("remove still removes a linked login by its username", rm.status === 0 && !users.has(ID.cd1), rm.out);
 }
 
 server.close();

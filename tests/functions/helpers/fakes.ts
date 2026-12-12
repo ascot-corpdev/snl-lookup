@@ -750,11 +750,11 @@ export function memorySignin(clock: Clock) {
   const once = (name: string, what: string) => { const i = s.failOnce.indexOf(name); if (i >= 0) { s.failOnce.splice(i, 1); const e = new Error(`made-up ${what} failure`); e.name = what; throw e; } };
   const s = {
     users: new Map<string, U>(), profiles: new Map<string, { id: string; username: string; display_name: string; role: string }>(),
-    log: [] as string[], fail: "" as "" | "create" | "mint" | "profile" | "save", failOnce: [] as string[],
+    log: [] as string[], fail: "" as "" | "create" | "mint" | "profile" | "save", failOnce: [] as string[], listings: 0,
     minted: [] as { userId: string; accessToken: string; refreshToken: string }[],
     addUser(email: string, id?: string, meta: Record<string, unknown> = { provider: "email" }) { const u = { id: id ?? `00000000-0000-4000-8000-${String(++seq).padStart(12, "0")}`, email, password: "old", confirmed: true, meta: { ...meta } }; s.users.set(u.id, u); return u; },
     byEmail(email: string) { return [...s.users.values()].find((u) => u.email === email) ?? null; },
-    async findUser(email: string) { await Promise.resolve(); return view(s.byEmail(email.toLowerCase())); },
+    async findUsers(emails: string[]) { s.listings++; await Promise.resolve(); return emails.map((e) => view(s.byEmail(e.toLowerCase()))); },
     async userById(id: string) { return view(s.users.get(id)); },
     async allUsers() { return [...s.users.values()].map((u) => view(u)!); },
     async createUser(email: string, meta: Record<string, unknown>) {
@@ -766,6 +766,7 @@ export function memorySignin(clock: Clock) {
       const u = s.addUser(email, undefined, { provider: "email", ...meta }); u.password = crypto.randomUUID() + crypto.randomUUID();
       return view(u);
     },
+    async deleteUser(id: string) { s.log.push("deleteUser"); s.users.delete(id); s.profiles.delete(id); },
     async setMeta(id: string, meta: Record<string, unknown>) {
       s.log.push("setMeta");
       once("setMeta", "set_meta");

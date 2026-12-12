@@ -25,15 +25,16 @@ const used = new Set<string>();   // every address a token was issued for
 const tokenFor = (email: string) => { used.add(email.trim().toLowerCase()); return kit.token({ claims: { email } }); };
 type Store = ReturnType<typeof memorySignin>;
 /** Every sign-in address any store below was asked to create a user at or move a user to, for the invariant. */
-const made: { email: string; how: "create" | "move" }[] = [];
+const made: { email: string; how: "create" | "move"; afterFailedMint: boolean }[] = [];
 /** A memory store whose mint records the address it minted for. */
 function store(): Store & { mintedFor: string[] } {
   const s = memorySignin(clock) as Store & { mintedFor: string[] };
   s.mintedFor = [];
+  let mintFailed = false;   // the last call was a mint that failed
   const mint = s.mint.bind(s), create = s.createUser.bind(s), move = s.moveUser.bind(s);
-  s.mint = async (email: string) => { const m = await mint(email); s.mintedFor.push(email); return m; };
-  s.createUser = async (email: string, meta: Record<string, unknown>) => { made.push({ email, how: "create" }); return await create(email, meta); };
-  s.moveUser = async (id: string, email: string, meta: Record<string, unknown>) => { made.push({ email, how: "move" }); return await move(id, email, meta); };
+  s.mint = async (email: string) => { try { const m = await mint(email); s.mintedFor.push(email); mintFailed = false; return m; } catch (e) { mintFailed = true; throw e; } };
+  s.createUser = async (email: string, meta: Record<string, unknown>) => { made.push({ email, how: "create", afterFailedMint: mintFailed }); mintFailed = false; return await create(email, meta); };
+  s.moveUser = async (id: string, email: string, meta: Record<string, unknown>) => { made.push({ email, how: "move", afterFailedMint: mintFailed }); mintFailed = false; return await move(id, email, meta); };
   return s;
 }
 const as = async (s: Store, email: string, o: Record<string, string> = {}) => await quietly(async () => signIn(await tokenFor(email), { env: E(o), store: s, keys: keys(), now: clock.now }));
@@ -95,7 +96,7 @@ function withLegacy(email = "pat.legacy@example.test", meta: Record<string, unkn
   const r = await as(s, "pat.legacy@example.test", { SNL_ADMIN_EMAILS: "pat.legacy@example.test" });
   const u = s.users.get(LEGACY)!;
   ok("a login under the real address is moved in place: the same id, now under the cf address", r.status === 200 && (r.body as any).profile.id === LEGACY && u.email === cf && s.users.size === 1, { body: r.body, users: [...s.users.values()] });
-  ok("... the old address no longer finds a user", !s.byEmail("pat.legacy@example.test") && (await s.findUser("pat.legacy@example.test")) === null);
+  ok("... the old address no longer finds a user", !s.byEmail("pat.legacy@example.test") && (await s.findUsers(["pat.legacy@example.test"]))[0] === null);
   ok("... the mark is set, with the real address", u.meta.snl_signon === "cloudflare" && u.meta.snl_email === "pat.legacy@example.test" && typeof u.meta.snl_signon_first === "string" && u.meta.provider === "email");
   ok("... the mark goes on first, then the address changes, then the session is minted for the cf address", writes(s).slice(0, 2).join() === "setMeta,moveUser" && JSON.stringify(s.mintedFor) === JSON.stringify([cf]) && s.log.indexOf("mint") > s.log.indexOf("moveUser"), s.log);
   ok("... the profile, username and name are kept; only the role follows the admin list", JSON.stringify(s.profiles.get(LEGACY)) === JSON.stringify({ id: LEGACY, username: "pat", display_name: "Pat Legacy", role: "corpdev" }) && (r.body as any).profile.username === "pat" && (r.body as any).profile.email === "pat.legacy@example.test");
@@ -168,6 +169,92 @@ for (const [label, fail] of [["the admin API refuses the address change", "moveU
   const { s } = withLegacy();
   const [a, b] = await Promise.all([as(s, "pat.legacy@example.test"), as(s, "pat.legacy@example.test")]);
   ok("two sign-ins at once on a login still to be moved: both succeed, on the same id, one user", a.status === 200 && b.status === 200 && (a.body as any).profile.id === LEGACY && (b.body as any).profile.id === LEGACY && s.users.size === 1 && s.users.get(LEGACY)!.email === (await cfAddress("pat.legacy@example.test", E())), [a, b]);
+}
+
+// ---------- a brand-new person is never locked out either ----------
+{
+  const s = store();
+  const cf = await cfAddress("fresh.person@example.test", E());
+  s.failOnce.push("mint:" + cf);
+  const n = said.length;
+  const r = await as(s, "fresh.person@example.test");
+  const u = [...s.users.values()][0];
+  ok("new person, minting for the cf address fails: still signed in, the old way, under the real address", r.status === 200 && s.mintedFor.at(-1) === "fresh.person@example.test" && (r.body as any).profile.email === "fresh.person@example.test", r);
+  ok("... one user, the same one just made, under the real address with the mark kept", s.users.size === 1 && u.email === "fresh.person@example.test" && u.meta.snl_signon === "cloudflare" && u.meta.snl_email === "fresh.person@example.test" && (r.body as any).profile.id === u.id && s.profiles.size === 1);
+  ok("... one line says the login could not be moved, without the address", said.slice(n).length === 1 && /^snl-signin: a login could not be moved to its new sign-in address \(verify\); signed in the old way, and it moves at the next sign-in$/.test(said[n]), said.slice(n));
+  const r2 = await as(s, "fresh.person@example.test");
+  ok("... the next sign-in, with minting working, moves it: same id, under the cf address, still one user", r2.status === 200 && (r2.body as any).profile.id === u.id && u.email === cf && s.users.size === 1 && s.mintedFor.at(-1) === cf && s.log.filter((l) => l === "createUser").length === 1);
+}
+{
+  const s = store();
+  const cf = await cfAddress("stuck.person@example.test", E());
+  s.failOnce.push("mint:" + cf, "mint:" + cf, "mint:" + cf);   // the live project never mints for the cf address
+  const ids = new Set<string>();
+  for (let i = 0; i < 3; i++) { const r = await as(s, "stuck.person@example.test"); ok(`minting for the cf address always failing, sign-in ${i + 1}: signed in the old way`, r.status === 200 && s.mintedFor.at(-1) === "stuck.person@example.test", r); ids.add((r.body as any).profile?.id); }
+  ok("... always the same login, one user, left under the real address with the mark", ids.size === 1 && s.users.size === 1 && [...s.users.values()][0].email === "stuck.person@example.test" && [...s.users.values()][0].meta.snl_email === "stuck.person@example.test" && s.log.filter((l) => l === "createUser").length === 1);
+}
+{
+  // A login that already existed at the cf address: a failure to mint is a passing error, so it stays a 500.
+  const s = store();
+  await as(s, "kept.person@example.test");
+  const cf = await cfAddress("kept.person@example.test", E());
+  s.failOnce.push("mint:" + cf);
+  const r = await as(s, "kept.person@example.test");
+  ok("a login already under its cf address, minting fails: 500 as before, the user stays where it is, no second user", r.status === 500 && r.body.error === "server" && s.users.size === 1 && [...s.users.values()][0].email === cf && !s.log.includes("moveUser"));
+}
+{
+  // Two first sign-ins at once, where minting for the cf address fails once: whatever the order, one user throughout,
+  // and both people get in (the found-in-between login is used, never a second one made).
+  const s = store();
+  const cf = await cfAddress("pair.person@example.test", E());
+  s.failOnce.push("mint:" + cf);
+  const [a, b] = await Promise.all([as(s, "pair.person@example.test"), as(s, "pair.person@example.test")]);
+  const ids = new Set([(a.body as any).profile?.id, (b.body as any).profile?.id]);
+  ok("two first sign-ins at once with one failed mint: both signed in, on one login, one user, one profile", a.status === 200 && b.status === 200 && ids.size === 1 && s.users.size === 1 && s.profiles.size === 1, [a.status, b.status, s.log, [...s.users.values()].map((u) => u.email)]);
+}
+{
+  // The same race made certain: just before this request creates its login, another one puts this person's new login
+  // under their real address (its mint failed). The login just made goes, and the other one is moved and used.
+  const s = store();
+  const create = s.createUser;
+  let twinId = "";
+  s.createUser = async (email: string, meta: Record<string, unknown>) => {
+    if (!twinId) twinId = s.addUser("twin.person@example.test", undefined, { provider: "email", snl_signon: "cloudflare", snl_email: "twin.person@example.test", snl_signon_first: "2026-11-13T11:59:00.000Z" }).id;
+    return await create(email, meta);
+  };
+  const r = await as(s, "twin.person@example.test");
+  const twin = s.users.get(twinId);
+  ok("a login put under the real address by a sign-in at the same moment: the one just made is removed, that one is moved and used", r.status === 200 && (r.body as any).profile.id === twinId && s.users.size === 1 && !!twin && twin.email === (await cfAddress("twin.person@example.test", E())) && s.log.includes("deleteUser"), { r, log: s.log, users: [...s.users.values()] });
+}
+
+// ---------- one listing of the users per sign-in ----------
+{
+  const s = store();
+  await as(s, "count.me@example.test");
+  ok("a first sign-in lists the users twice: once for both lookups, once after creating to be sure no other sign-in left this person a login", s.listings === 2, s.listings);
+  s.listings = 0;
+  await as(s, "count.me@example.test");
+  ok("an ordinary sign-in of a login already under its cf address lists the users once", s.listings === 1, s.listings);
+  const { s: l } = withLegacy();
+  await as(l, "pat.legacy@example.test");
+  ok("moving an older login lists the users once", l.listings === 1, l.listings);
+  const t = store();
+  await Promise.all([as(t, "race@example.test"), as(t, "race@example.test")]);
+  ok("two first sign-ins at once: the look-again after \"already exists\" is the only other listing", t.listings === 4, t.listings);
+}
+
+// ---------- a login linked by `npm run logins -- link` signs in as itself ----------
+{
+  // link writes an existing username login straight to the person's cf address with the mark (scripts/logins.mjs).
+  const s = store();
+  const ID = "00000000-0000-4000-8000-00000000ee01";
+  s.addUser(await cfAddress("lin.linked@example.test", E()), ID, { provider: "email", snl_signon: "cloudflare", snl_email: "lin.linked@example.test", snl_signon_first: "2026-11-02T00:00:00.000Z" });
+  s.profiles.set(ID, { id: ID, username: "corpdev2", display_name: "Corp Dev 2", role: "corpdev" });
+  const r = await as(s, "lin.linked@example.test");
+  ok("a linked login: the first Cloudflare sign-in lands on that same id, with its username and name", r.status === 200 && (r.body as any).profile.id === ID && (r.body as any).profile.username === "corpdev2" && (r.body as any).profile.displayName === "Corp Dev 2" && (r.body as any).profile.email === "lin.linked@example.test", r.body);
+  ok("... nothing moved or made, and the role follows the admin list (here a reader)", s.users.size === 1 && !s.log.includes("createUser") && !s.log.includes("moveUser") && !s.log.includes("setMeta") && s.profiles.get(ID)!.role === "reader" && s.profiles.get(ID)!.username === "corpdev2");
+  const up = await as(s, "lin.linked@example.test", { SNL_ADMIN_EMAILS: "lin.linked@example.test" });
+  ok("... and Corp Dev again when on the list", (up.body as any).profile.role === "corpdev" && s.profiles.get(ID)!.role === "corpdev");
 }
 
 // ---------- never take over a login sign-on didn't make ----------
@@ -264,7 +351,8 @@ for (const [label, fail] of [["the admin API refuses the address change", "moveU
 {
   const toToken = made.filter((m) => used.has(m.email));
   ok("no user the function creates or moves has an Auth email equal to an address a token was issued for", made.filter((m) => m.how === "create").length >= 8 && made.filter((m) => m.how === "move").length >= 8 && made.every((m) => m.how === "move" || !used.has(m.email)), made);
-  ok("... the one exception is putting the address back when no session could be made for the new one (that sign-in only)", toToken.length === 1 && toToken[0].how === "move" && toToken[0].email === "pat.legacy@example.test", toToken);
+  ok("... the only exception is putting the user under the real address right after minting for its cf address failed (an older login just moved, or a new login just made), for that sign-in only",
+    toToken.length >= 5 && toToken.every((m) => m.how === "move" && m.afterFailedMint) && ["fresh.person@example.test", "pat.legacy@example.test", "stuck.person@example.test"].every((e) => toToken.some((m) => m.email === e)) && toToken.every((m) => ["fresh.person@example.test", "pat.legacy@example.test", "stuck.person@example.test", "pair.person@example.test"].includes(m.email)), toToken);
 }
 
 // ---------- nothing secret in the log ----------
@@ -276,7 +364,7 @@ ok("no log line holds an address, a token or a username", said.length > 0 && !sa
   type SU = { id: string; email: string; app_metadata: Record<string, unknown>; email_confirmed_at: string | null };
   const calls: { method: string; path: string; auth: string; body: any }[] = [];
   const users = new Map<string, SU>(), profiles = new Map<string, any>();
-  let refuseEmailChange = false;
+  let refuseEmailChange = false, noLinkFor = "";
   const OLD = "00000000-0000-4000-8000-00000000dd01";
   users.set(OLD, { id: OLD, email: "robin@example.test", app_metadata: { provider: "email" }, email_confirmed_at: "2026-11-01T00:00:00Z" });
   profiles.set(OLD, { id: OLD, username: "robin", display_name: "Robin", role: "reader" });
@@ -311,6 +399,7 @@ ok("no log line holds an address, a token or a username", said.length > 0 && !sa
     if (u.pathname === "/auth/v1/admin/generate_link") {
       const x = [...users.values()].find((y) => y.email === body.email);
       if (!x) return j({ code: 404, error_code: "user_not_found", msg: "User not found" }, 404);
+      if (body.email === noLinkFor) return j({ code: 422, error_code: "validation_failed", msg: "Unable to validate email address: invalid format" }, 422);
       return j({ ...view(x), action_link: "https://x.supabase.co/auth/v1/verify?token=made-up", email_otp: "000000", hashed_token: "hash-" + x.id, redirect_to: "", verification_type: "magiclink" });
     }
     if (u.pathname === "/auth/v1/verify") {
@@ -352,8 +441,15 @@ ok("no log line holds an address, a token or a username", said.length > 0 && !sa
   const gen2 = calls.find((c) => c.path === "/auth/v1/admin/generate_link");
   ok("real store: the link is generated for the cf address, after the move", gen2?.body.email === cfRobin && calls.indexOf(gen2!) > calls.indexOf(puts[1]));
   ok("real store: the same id and profile, the old address finds no one, the new one is confirmed", (r2.body as any).profile.id === OLD && (r2.body as any).profile.username === "robin" && users.get(OLD)!.email === cfRobin && !!users.get(OLD)!.email_confirmed_at && ![...users.values()].some((x) => x.email === "robin@example.test") && users.size === 2);
+  const listings = (cs: typeof calls) => cs.filter((c) => c.method === "GET" && /^\/auth\/v1\/admin\/users\?/.test(c.path)).length;
+  ok("real store: the move lists the users once", listings(calls) === 1, calls.map((c) => c.method + " " + c.path));
   const after = calls.slice(calls.indexOf(calls.find((c) => c.path.startsWith("/auth/v1/verify"))!) + 1);
   ok("real store: every call after verifying still uses the service key", calls.every((c) => c.path.startsWith("/auth/v1/verify") || c.auth === "Bearer service-key-made-up") && after.every((c) => c.auth === "Bearer service-key-made-up"));
+
+  // an ordinary sign-in of a login already moved: one listing, no writes to Auth
+  calls.length = 0;
+  const again = await go("robin@example.test");
+  ok("real store: an ordinary sign-in of an already moved login makes one listing call and changes nothing in Auth", again.status === 200 && (again.body as any).profile.id === OLD && listings(calls) === 1 && !calls.some((c) => c.path.startsWith("/auth/v1/admin/users") && c.method !== "GET"), calls.map((c) => c.method + " " + c.path));
 
   // the admin API refusing the address change: signed in the old way, moved next time
   const OLD2 = "00000000-0000-4000-8000-00000000dd02";
@@ -371,6 +467,16 @@ ok("no log line holds an address, a token or a username", said.length > 0 && !sa
   ok("real store: the next sign-in moves it (the mark already on, so only the address change)", r4.status === 200 && (r4.body as any).profile.id === OLD2 && puts4.length === 1 && puts4[0].body.email === cfQuinn && users.get(OLD2)!.email === cfQuinn && users.size === 3, calls.map((c) => [c.method, c.path, c.body]));
 
   ok("real store: no user holds an address a token was issued for", ![...users.values()].some((x) => used.has(x.email)));
+
+  // a new person, and the project won't make a link for the cf address: the same user goes under the real address
+  noLinkFor = await cfAddress("nova@example.test", E()); calls.length = 0;
+  const r5 = await go("nova@example.test");
+  const posts = calls.filter((c) => c.method === "POST" && c.path === "/auth/v1/admin/users"), puts5 = calls.filter((c) => c.method === "PUT");
+  const nova = [...users.values()].find((x) => x.app_metadata.snl_email === "nova@example.test")!;
+  ok("real store: new person, no link for the cf address: one user created, then put under the real address with the mark, and signed in", r5.status === 200 && posts.length === 1 && puts5.length === 1 && puts5[0].path === `/auth/v1/admin/users/${nova.id}` && puts5[0].body.email === "nova@example.test" && puts5[0].body.email_confirm === true && puts5[0].body.app_metadata.snl_email === "nova@example.test" && nova.email === "nova@example.test" && (r5.body as any).profile.id === nova.id && calls.filter((c) => c.path === "/auth/v1/admin/generate_link").map((c) => c.body.email).join() === `${noLinkFor},nova@example.test`, calls.map((c) => [c.method, c.path, c.body]));
+  noLinkFor = ""; calls.length = 0;
+  const r6 = await go("nova@example.test");
+  ok("real store: ... the next sign-in moves it to the cf address, same id", r6.status === 200 && (r6.body as any).profile.id === nova.id && nova.email === (await cfAddress("nova@example.test", E())) && !calls.some((c) => c.method === "POST" && c.path === "/auth/v1/admin/users"));
 }
 
 done();
