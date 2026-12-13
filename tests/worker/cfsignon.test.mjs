@@ -52,6 +52,8 @@ const ENV = { TEAM_DOMAIN: TEAM, POLICY_AUD: AUD, SUPABASE_URL: SB, SUPABASE_PUB
 let worker = createWorker({ fetch: fakeFetch, now: () => clock.now });
 const go = async (path, { method = "GET", tok, headers = {}, env = ENV, body } = {}) => {
   const h = { ...headers }; if (tok) h["Cf-Access-Jwt-Assertion"] = tok;
+  // The page's own POST to /auth/session carries its origin, as browsers send it (required since sign-in hardening).
+  if (path === "/auth/session" && !("Origin" in h)) h.Origin = "https://snl-lookup.calloway.workers.dev";
   const res = await worker.fetch(new Request("https://snl-lookup.calloway.workers.dev" + path, { method, headers: h, body }), env);
   const text = await res.text();
   let json = null; try { json = JSON.parse(text); } catch { /* not JSON */ }

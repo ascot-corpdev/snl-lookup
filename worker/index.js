@@ -6,11 +6,16 @@
 // checked here against the team's public keys. With Access switched off, a token for another application, or the
 // settings below missing, it answers 403 and serves nothing.
 //
-//   GET  /config.js     the page's settings, written from this Worker's settings (no config.js is uploaded)
+//   GET  /config.js     the page's settings, written from this Worker's settings (web/.assetsignore keeps the
+//                       repository's web/config.js out of the uploaded files, and no other spelling reaches a file)
 //   POST /auth/session  passes the Access token on to the Supabase function snl-signin, which checks it again
-//                       itself and returns a short Supabase session (the access token only)
-//   GET  /auth/signout  sends the browser to Access's own logout address
+//                       itself and returns a short Supabase session (the access token only). Only for a POST from
+//                       this Worker's own origin (the Origin header), so another site's page can't ask for one.
+//   GET  /auth/signout  sends the browser to Access's own logout address (a plain link: no Origin check, since a
+//                       navigation sends none, and Access's own logout address can be reached from anywhere anyway)
 //   anything else       the file from web/
+// Routes are matched on the decoded path; a path that doesn't decode, or holds a control character or a backslash,
+// is refused.
 //
 // Settings on the Worker (none is a secret, but the repository is public, so none is committed; set them with
 // `npx wrangler secret put NAME`, which a deploy never removes):
@@ -170,19 +175,31 @@ export function createWorker({ fetch: fetchFn, now = () => Date.now() } = {}) {
     async fetch(req, env) {
       env = env || {};
       const team = teamHost(env.TEAM_DOMAIN), want = auds(env.POLICY_AUD);
-      const url = new URL(req.url), path = url.pathname, isApi = path.startsWith("/auth/");
+      const url = new URL(req.url);
+      // Routes are matched on the decoded path, so an encoded name (/%63onfig.js) can't reach a file the Worker answers
+      // itself; a path that doesn't decode, or holds a control character or a backslash, is refused.
+      let path;
+      try { path = decodeURIComponent(url.pathname); } catch { return json(400, { error: "bad_path", message: "Not found." }); }
+      if (/[\u0000-\u001f\u007f\\]/.test(path)) return json(400, { error: "bad_path", message: "Not found." });
+      const isApi = path.startsWith("/auth/");
       if (!team || !want.length) { const why = `${TEXT.notSetUp} ${settingsProblem(env)}`.trim(); return isApi ? json(403, { error: "not_configured", message: why }) : page(403, "Not set up yet", why); }
       const token = req.headers.get("Cf-Access-Jwt-Assertion");
       const verdict = await check(token, team, want);
       if (verdict === "keys") return isApi ? json(503, { error: "unavailable", message: TEXT.keys }) : page(503, "Sign-in check unavailable", TEXT.keys);
       if (verdict !== "ok") return isApi ? json(403, { error: "signin", message: TEXT.signIn }) : page(403, "Sign in through Cloudflare", TEXT.signIn);
 
-      if (path === "/config.js") {
+      // config.js is only ever the Worker's own (web/.assetsignore keeps the repository's copy from being uploaded); any
+      // other path ending in config.js is refused rather than looked for among the files.
+      if (/config\.js$/i.test(path) && !/^\/config\.js$/i.test(path)) return json(404, { error: "not_found", message: "Not found." });
+      if (/^\/config\.js$/i.test(path)) {
         if (req.method !== "GET" && req.method !== "HEAD") return json(405, { error: "method", message: "Use GET." });
         return new Response(req.method === "HEAD" ? null : configScript(env), { headers: { "Content-Type": "application/javascript; charset=utf-8", "Cache-Control": NO_STORE, ...SECURITY } });
       }
       if (path === "/auth/session") {
         if (req.method !== "POST") return json(405, { error: "method", message: "Use POST." });
+        // Only the site's own page may ask: browsers send Origin with every POST, and a page on another site can't
+        // set it. Without it, or with any other origin, nothing goes to the function.
+        if (req.headers.get("Origin") !== url.origin) return json(403, { error: "origin", message: "Sessions are only given to this site's own page. Open the site's address and sign in there." });
         return session(token, env);
       }
       if (path === "/auth/signout") return new Response(null, { status: 302, headers: { Location: "/cdn-cgi/access/logout", "Cache-Control": NO_STORE, ...SECURITY } });

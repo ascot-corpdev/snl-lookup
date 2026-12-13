@@ -3,7 +3,7 @@
 // and role, and returns a short session without its refresh token. Every name, address and key is made up.
 (globalThis as any).__SNL_TEST__ = true;
 const fn = await import(new URL("../../supabase/functions/snl-signin/index.ts", import.meta.url).href);
-import { accessSettings, adminEmails, checkAccessToken, cleanEmail, displayNameFrom, KeyStore, MSG, roleFor, signIn, supabaseSigninStore, teamHost, upkeepProfile, usernameBase } from "../../supabase/functions/_shared/access.ts";
+import { accessSettings, adminEmails, cfAddress, checkAccessToken, cleanEmail, displayNameFrom, KeyStore, MSG, roleFor, signIn, supabaseSigninStore, teamHost, upkeepProfile, usernameBase } from "../../supabase/functions/_shared/access.ts";
 import { accessTeam, checks, env, fakeClock, J, memorySignin } from "./helpers/fakes.ts";
 
 const { ok, done } = checks();
@@ -112,8 +112,9 @@ ok("a service token (no email) is refused, after its signature is checked", why(
 const signin = async (token: string | null, store = memorySignin(clock), e: Record<string, string> = ENV) => ({ store, r: await silently(() => signIn(token, { env: env(e), store, keys: keys(), now: clock.now })) });
 {
   const { store, r } = await signin(await kit.token());
-  const u = store.byEmail("jane.doe@calloway.example");
-  ok("first sign-in: a confirmed user is created with that email and a password nobody was given", !!u && u.confirmed && u.password.length >= 32 && u.password !== "old");
+  // Since sign-in hardening: under an address no mailbox receives, never the person's own (signinharden_test.ts).
+  const u = store.byEmail(await cfAddress("jane.doe@calloway.example", env(ENV)));
+  ok("first sign-in: a confirmed user is created under its cf-... address and a password nobody was given", !!u && u.confirmed && u.password.length >= 32 && u.password !== "old" && !store.byEmail("jane.doe@calloway.example"));
   ok("first sign-in: a reader profile with a username and display name from the address", JSON.stringify(store.profiles.get(u!.id)) === JSON.stringify({ id: u!.id, username: "jane.doe", display_name: "Jane Doe", role: "reader" }), [...store.profiles.values()]);
   ok("the answer carries only the access token, its expiry and the profile", r.status === 200 && JSON.stringify(Object.keys(r.body).sort()) === '["accessToken","expiresAt","expiresIn","profile"]' && r.body.accessToken === store.minted[0].accessToken && r.body.expiresAt === SEC + 3600 && r.body.expiresIn === 3600, r);
   ok("the profile in the answer says who and what role", JSON.stringify(r.body.profile) === JSON.stringify({ id: u!.id, email: "jane.doe@calloway.example", username: "jane.doe", displayName: "Jane Doe", role: "reader" }));
@@ -199,16 +200,17 @@ for (const f of ["create", "mint", "profile", "save"] as const) {
 // ---------- the real store: the calls supabase-js 2.119.0 makes, against a stand-in for Supabase Auth and the database ----------
 {
   const calls: { method: string; path: string; auth: string; body: any }[] = [];
-  const users = new Map<string, { id: string; email: string }>();
+  const users = new Map<string, { id: string; email: string; app_metadata?: unknown }>();
   const profiles = new Map<string, any>();
   const fake = (async (input: Request | URL | string, init?: RequestInit) => {
     const r = input instanceof Request ? input : new Request(String(input), init);
     const u = new URL(r.url), body = r.method === "GET" || r.method === "HEAD" ? null : await r.text().then((t) => (t ? JSON.parse(t) : null));
     calls.push({ method: r.method, path: u.pathname + u.search, auth: r.headers.get("authorization") ?? "", body });
     const j = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json" } });
+    if (u.pathname === "/auth/v1/admin/users" && r.method === "GET") return j({ users: [...users.values()], aud: "authenticated" });   // users are now found by listing them
     if (u.pathname === "/auth/v1/admin/users" && r.method === "POST") {
       if ([...users.values()].some((x) => x.email === body.email)) return j({ code: "email_exists", msg: "A user with this email address has already been registered", error_code: "email_exists" }, 422);
-      const id = `00000000-0000-4000-8000-${String(users.size + 1).padStart(12, "0")}`; users.set(id, { id, email: body.email }); return j({ id, email: body.email });
+      const id = `00000000-0000-4000-8000-${String(users.size + 1).padStart(12, "0")}`; users.set(id, { id, email: body.email, app_metadata: body.app_metadata }); return j({ id, email: body.email, app_metadata: body.app_metadata });
     }
     if (u.pathname === "/auth/v1/admin/generate_link") {
       const x = [...users.values()].find((y) => y.email === body.email);
@@ -231,17 +233,18 @@ for (const f of ["create", "mint", "profile", "save"] as const) {
   const r = await silently(() => signIn(null, { env: env(ENV), store: real, keys: keys(), now: clock.now }));
   ok("(a refused token makes no call to Supabase)", r.status === 401 && calls.length === 0);
   const ok1 = await silently(async () => signIn(await kit.token(), { env: env(ENV), store: real, keys: keys(), now: clock.now }));
-  const create = calls.find((c) => c.path === "/auth/v1/admin/users");
-  ok("real store: creates the user confirmed, with a long random password", ok1.status === 200 && create?.body.email === "jane.doe@calloway.example" && create?.body.email_confirm === true && typeof create?.body.password === "string" && create.body.password.length >= 60, { ok1, create });
+  const create = calls.find((c) => c.path === "/auth/v1/admin/users" && c.method === "POST");
+  const cfJane = await cfAddress("jane.doe@calloway.example", env(ENV));   // since sign-in hardening: never the real address
+  ok("real store: creates the user confirmed, with a long random password", ok1.status === 200 && create?.body.email === cfJane && create?.body.email_confirm === true && typeof create?.body.password === "string" && create.body.password.length >= 60, { ok1, create });
   const gen = calls.find((c) => c.path === "/auth/v1/admin/generate_link"), ver = calls.find((c) => c.path.startsWith("/auth/v1/verify"));
-  ok("real store: an admin magic link is generated (no email is sent by this call) and its hash verified", gen?.body.type === "magiclink" && gen?.body.email === "jane.doe@calloway.example" && ver?.body.token_hash === "hash-00000000-0000-4000-8000-000000000001" && ver?.body.type === "email", { gen, ver });
+  ok("real store: an admin magic link is generated (no email is sent by this call) and its hash verified", gen?.body.type === "magiclink" && gen?.body.email === cfJane && ver?.body.token_hash === "hash-00000000-0000-4000-8000-000000000001" && ver?.body.type === "email", { gen, ver });
   ok("real store: the session is the verified one, without its refresh token", ok1.body.accessToken === "access-00000000-0000-4000-8000-000000000001" && ok1.body.expiresAt === SEC + 3600 && !JSON.stringify(ok1).includes("refresh"));
   const after = calls.slice(calls.indexOf(ver!) + 1);
   ok("real store: database calls after verifying still use the service key, not the user's session", after.length > 0 && after.every((c) => c.auth === "Bearer service-key-made-up"), after.map((c) => [c.path, c.auth]));
   ok("real store: the profile is written with the username and role", JSON.stringify(profiles.get("00000000-0000-4000-8000-000000000001")) === JSON.stringify({ id: "00000000-0000-4000-8000-000000000001", username: "jane.doe", display_name: "Jane Doe", role: "reader" }));
   calls.length = 0;
   const ok2 = await silently(async () => signIn(await kit.token(), { env: env(ENV), store: real, keys: keys(), now: clock.now }));
-  ok("real store: an existing user (create answers 422 email_exists) is used as is", ok2.status === 200 && users.size === 1 && ok2.body.accessToken === ok1.body.accessToken && !calls.some((c) => c.path === "/rest/v1/profiles" && c.method === "POST"));
+  ok("real store: an existing user (found by listing the users) is used as is", ok2.status === 200 && users.size === 1 && ok2.body.accessToken === ok1.body.accessToken && !calls.some((c) => c.path === "/rest/v1/profiles" && c.method === "POST") && !calls.some((c) => c.path === "/auth/v1/admin/users" && c.method === "POST"));
 }
 
 done();

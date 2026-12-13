@@ -2,9 +2,12 @@
 // Called only by the site's Cloudflare Worker (worker/index.js), which passes on the Cf-Access-Jwt-Assertion header
 // Access gave it. This function checks that token itself; see _shared/access.ts for what it checks and returns.
 //
-// Secrets (supabase secrets set ...): CF_ACCESS_TEAM_DOMAIN, CF_ACCESS_AUD, SNL_ADMIN_EMAILS.
+// Secrets (supabase secrets set ...): CF_ACCESS_TEAM_DOMAIN, CF_ACCESS_AUD, SNL_ADMIN_EMAILS, and USERNAME_DOMAIN
+// only if you changed it for scripts/logins.mjs (it must be a domain no mailbox receives).
 // Needs Authentication > Sign In / Providers > Email switched on (the session is minted through an email
 // sign-in link that is never sent). "Allow new users to sign up" can stay off: users are created with the admin key.
+// Logins it makes sit under a cf-... address no mailbox receives; older ones are moved there at the person's next
+// sign-in (_shared/access.ts).
 // Deploy: supabase functions deploy snl-signin --no-verify-jwt
 //
 // Sign-in notices (_shared/signins.ts): after the session is minted, the sign-in is recorded in public.snl_signins
@@ -14,13 +17,15 @@
 //
 // POST /functions/v1/snl-signin  header Cf-Access-Jwt-Assertion: <token>   body {"action":"session"} or {}
 //   -> 200 {accessToken, expiresAt, expiresIn, profile: {id, email, username, displayName, role}}
-//   -> 503 not_configured | 401 signin | 403 no_email | 503 unavailable | 500 server, each {error, message}
+//   -> 503 not_configured | 401 signin | 403 no_email | 403 bad_address | 403 not_ours | 403 username_login |
+//      503 unavailable | 500 server, each {error, message}
 // POST /functions/v1/snl-signin  header Authorization: Bearer <a Corp Dev login's token>   body {"action":"status"}
-//   -> 200 {recorded, notices: {on, why, recipients, fromSet}, keepDays}   (counts only, never an address or key)
+//   -> 200 {recorded, notices: {on, why, recipients, fromSet}, keepDays, logins?: {moved, notMoved}}
+//      (counts only, never an address or key)
 //   -> 401 signin | 403 forbidden
 
 import { type Env, readBody, whoIs as realWhoIs, type WhoIs, withCors } from "../_shared/http.ts";
-import { KeyStore, type SigninStore, signIn, supabaseSigninStore } from "../_shared/access.ts";
+import { KeyStore, loginCounts, type SigninStore, signIn, supabaseSigninStore } from "../_shared/access.ts";
 import { recordSignin, SIGNIN_WAIT_MS, type SigninLog, signinStatus, supabaseSigninLog, within } from "../_shared/signins.ts";
 
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void } | undefined;
@@ -50,7 +55,9 @@ export function handle(req: Request, deps: Deps): Promise<Response> {
       if (!who) return json(401, { error: "signin", message: "Sign in again." });
       if (who.role !== "corpdev") return json(403, { error: "forbidden", message: "Only Corp Dev can see sign-in notices." });
       const log = deps.log !== undefined ? deps.log : supabaseSigninLog(deps.env, deps.fetch);
-      return json(200, await signinStatus(log, deps.env));
+      // How far the move to cf-... sign-in addresses has got: counts only (left out when the users can't be listed).
+      const logins = await loginCounts(deps.store !== undefined ? deps.store : supabaseSigninStore(deps.env, deps.fetch), deps.env);
+      return json(200, { ...(await signinStatus(log, deps.env)), ...(logins ? { logins } : {}) });
     }
     if (body.action !== undefined && body.action !== "session") return json(400, { error: "bad", message: "Unknown action. Use session." });
     const now = deps.now ?? Date.now;

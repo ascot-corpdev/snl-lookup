@@ -17,7 +17,7 @@ House rules for anyone changing the code are in [.github/copilot-instructions.md
 | Part | Where it runs | What it does |
 | --- | --- | --- |
 | `web/` | GitHub Pages | The site. One page, no build step. Holds only the Supabase address and publishable key. |
-| `worker/`, `wrangler.toml` | Cloudflare Worker | Optional, recommended (step 4a). Serves the same site at a `workers.dev` address behind Cloudflare Access, and is then the only way to a Supabase session. Holds no secrets. |
+| `worker/`, `wrangler.toml` | Cloudflare Worker | Optional, recommended (step 4a). Serves the same site at a `workers.dev` address behind Cloudflare Access, and is then the way in for everyone who signs in through Cloudflare. The username-and-password logins still work on the GitHub Pages copy until you retire them (step 4a, step 10). Holds no secrets. |
 | `snl-signin` | Supabase Edge Function | Optional (step 4a). Checks a Cloudflare sign-in itself and turns it into a one-hour Supabase session for that person. |
 | `snl-filings` | Supabase Edge Function | Filing search, reference lists and documents from S&P's Physical Documents API. Holds the S&P API credentials. |
 | `snl-chat` | Supabase Edge Function | Claude, with the filing search, filing documents and statutory data as tools. Holds the Anthropic key. |
@@ -154,8 +154,11 @@ How it works:
 - **Cloudflare decides who comes in.** The list of email addresses is the Access policy. The Worker checks Cloudflare's signed sign-in on every request and serves nothing without it, including when Access is switched off.
 - **The back end is tied to the same sign-in.** A sign-in page in front of a static site protects nothing behind it, because the page talks straight to Supabase. So the page asks the Worker for a session, the Worker passes the Cloudflare sign-in to `snl-signin`, and `snl-signin` checks it again against Cloudflare's own keys before it gives out a Supabase token. Row-level security, each function's own login check and the storage rules are unchanged.
 - **The token lasts about an hour and cannot renew itself.** No refresh token ever leaves Supabase. The page comes back through Cloudflare for a new token before the old one ends.
-- **`SNL_ADMIN_EMAILS` decides who is Corp Dev.** Everyone else Cloudflare lets in is a reader. The role follows that list at every sign-in, up and down.
+- **`SNL_ADMIN_EMAILS` decides who is Corp Dev.** Everyone else Cloudflare lets in is a reader. The role follows that list at every sign-in, up and down. An address with a character outside plain ASCII (an accented or look-alike letter) is refused, on the list and at sign-in.
+- **Nobody can get a session from Supabase by email instead.** Supabase holds each Cloudflare login under an address no mailbox receives (`cf-` and a long code, `@snl-lookup.local` or your `USERNAME_DOMAIN`). Asking Supabase directly for a one-time code, a magic link or a password reset therefore sends nothing anyone can read. The person's real address is kept where only the service key can write it, and is what the page, the sign-in list and the notices show. Logins made before this change are moved to such an address at that person's next sign-in, keeping everything (see "Closing direct email sign-in" below).
 - **Usernames** are the part of the address before the @ (`jane.doe`), with `-2`, `-3` when taken. The email address is shown in the account menu.
+
+What can still give a session without Cloudflare: the username-and-password logins (on the GitHub Pages copy) until you retire them in step 10, and, until it is moved, a login still under a person's own email address (its owner could ask Supabase for a code by email). `npm run logins -- moves` lists those.
 
 The GitHub Pages copy keeps working with usernames and passwords until you retire them (the last step), so nothing breaks while you switch over.
 
@@ -218,6 +221,12 @@ supabase secrets set CF_ACCESS_AUD=...
 supabase secrets set SNL_ADMIN_EMAILS=...
 ```
 
+Only if you changed `USERNAME_DOMAIN` for the logins script (step 2), set the same value here. It must be a domain where no mailbox receives mail. Never use a company domain with a catch-all mailbox: anyone reading that mailbox could then sign in as anyone.
+
+```bash
+supabase secrets set USERNAME_DOMAIN=...
+```
+
 **6. Deploy `snl-signin`.** Authentication > Sign In / Providers > Email must stay on (the session is made through a sign-in link that is never sent). "Allow new users to sign up" can stay off.
 
 ```bash
@@ -230,7 +239,7 @@ supabase functions deploy snl-signin --no-verify-jwt
 supabase secrets set ALLOWED_ORIGIN=https://YOUR_GITHUB_ORG.github.io,https://snl-lookup.YOUR_SUBDOMAIN.workers.dev
 ```
 
-**8. Keep your history.** Past answers, recent searches and saved things belong to your existing login. Point it at your real email address before your first Cloudflare sign-in, so that sign-in lands on the same login. Do the same for any colleague whose history should be kept. The `logins` commands here need `SUPABASE_URL` and `SUPABASE_SECRET_KEY` set as in step 2.
+**8. Keep your history.** Past answers, recent searches and saved things belong to your existing login. Before your first Cloudflare sign-in, give it to your email address with the command below, so that sign-in lands on the same login. The login goes straight under an address no mailbox receives, never your real one, and from then on signs in through Cloudflare only: its username and password no longer work on the GitHub Pages copy. Do the same for any colleague whose history should be kept. If that person has already signed in through Cloudflare, the command refuses and says which login they have. The `logins` commands here need `SUPABASE_URL` and `SUPABASE_SECRET_KEY` set as in step 2.
 
 ```bash
 npm run logins -- link YOUR_USERNAME YOUR_EMAIL
@@ -252,13 +261,48 @@ npm run logins -- retire-passwords --apply
 supabase secrets set ALLOWED_ORIGIN=https://snl-lookup.YOUR_SUBDOMAIN.workers.dev
 ```
 
-Then run `delete from auth.sessions;` once in the SQL editor: it ends any password session still open, and people on Cloudflare are signed in again by themselves. Optionally switch GitHub Pages off (Settings > Pages). After this, the only way to get a session is `snl-signin`, which gives one only for a sign-in Cloudflare signed for this application.
+Then run `delete from auth.sessions;` once in the SQL editor: it ends any password session still open, and people on Cloudflare are signed in again by themselves. Optionally switch GitHub Pages off (Settings > Pages). The logins made by Cloudflare sign-on, and those given to someone with `link`, are kept by `retire-passwords`. After this, once `npm run logins -- moves` says the move is complete, the only way to get a new session is `snl-signin`, which gives one only for a sign-in Cloudflare signed for this application.
 
 **Adding a person:** add their email address to the Access policy. Their login and profile are made at their first sign-in.
 
 **Removing a person:** remove their address from the Access policy, then Zero Trust > Team & Resources > Users > select them > Revoke. The token already in their browser lasts until it expires, one hour by default (Supabase's Auth settings set the access token expiry; Supabase advises no less than 5 minutes). For an immediate cut-off, also run `npm run logins -- remove THEIR_USERNAME`.
 
 **Deploying the site** on this route is `npx wrangler deploy` again after a `git pull`. A merge to `main` deploys only the GitHub Pages copy.
+
+**Closing direct email sign-in (for a site already live).** Before this change, Supabase held each Cloudflare login under the person's real email address, so that person could ask Supabase directly for a one-time code by email and get a session that never passed Cloudflare, and that outlived their removal from the Access policy. This change puts every login under an address no mailbox receives. Nobody is signed out and nothing is lost: each existing login keeps its id, profile, saved work and history, and moves at that person's next sign-in. If a move fails, the person is signed in as before and the move is tried again next time.
+
+1. Get the change.
+
+   ```bash
+   git checkout main
+   ```
+
+   ```bash
+   git pull
+   ```
+
+2. If you changed `USERNAME_DOMAIN` for the logins script, set the same value on Supabase first (step 5 above).
+3. Deploy the sign-in function.
+
+   ```bash
+   supabase functions deploy snl-signin --no-verify-jwt
+   ```
+
+4. Deploy the Worker. It now gives a session only to a request from the site's own page, and never serves `config.js` from the uploaded files.
+
+   ```bash
+   npx wrangler deploy
+   ```
+
+5. Check the move. Signed in as Corp Dev, open the account menu > **Recent sign-ins**: while some logins are still under a person's own email address, a line says how many, for example "3 logins still sign in under their own email address. Each moves at that person's next sign-in." The line goes once none are left. To see who they are (usernames only):
+
+   ```bash
+   npm run logins -- moves
+   ```
+
+   Ask those people to open the site once.
+
+Sessions that already exist are not ended by the move, including any session someone got by asking Supabase for a code by email. To end every session now, run `delete from auth.sessions;` once in the Supabase SQL editor. People on Cloudflare are signed in again by themselves when the page next renews its token; anyone signed in with a password on the GitHub Pages copy has to sign in again.
 
 **Cost.** Free at this size: Cloudflare's free Workers plan allows 100,000 requests a day, and Zero Trust is free for up to 50 users. Cloudflare describes `workers.dev` addresses as meant for projects that are not business-critical and recommends a custom domain for production.
 

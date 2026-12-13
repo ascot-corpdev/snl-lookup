@@ -1280,6 +1280,14 @@ function siNoticeText(si){
   if(n.why==="no_recipients") return "Email notices are off: there is no one to send them to. Set SNL_NOTIFY_EMAILS or SNL_ADMIN_EMAILS on Supabase.";
   return "Email notices are off.";
 }
+/* How many logins still sign in under a person's own email address (snl-signin moves each to an address no mailbox
+   receives at that person's next sign-in). Counts only; nothing when none are left or the function doesn't say. */
+function siMoveText(si){
+  const n=Math.floor(Number(si&&si.status&&si.status.logins&&si.status.logins.notMoved)||0);
+  if(n<=0) return "";
+  return n===1 ? "1 login still signs in under its own email address. It moves at that person's next sign-in."
+    : `${plural(n,"login")} still sign in under their own email address. Each moves at that person's next sign-in.`;
+}
 function signinsHTML(){
   const si=S.si; if(!si) return "";
   const close=`<button type="button" class="btn sm ghost" data-act="si-close">Close</button>`;
@@ -1293,7 +1301,8 @@ function signinsHTML(){
     + (si.more||si.loading ? `<div class="inline"><button type="button" class="btn sm" data-act="si-more" id="siMore" ${si.loading?"disabled":""}>${si.loading?"Loading…":"Show more"}</button></div>` : "");
   return `<div class="wrap"><section class="info si" id="siPanel" tabindex="-1" aria-label="Recent sign-ins"><div>
     <div class="inline" style="justify-content:space-between"><h3>Recent sign-ins</h3>${close}</div>
-    <p class="t2" id="siNotices">${esc(siNoticeText(si))}</p>
+    <p class="t2" id="siNotices">${esc(siNoticeText(si))}</p>${siMoveText(si)?`
+    <p class="t2" id="siMoves">${esc(siMoveText(si))}</p>`:""}
     ${body}
     <p class="t2">Sign-ins through Cloudflare over the last ${SI_DAYS} days, newest first. Each sign-in is kept for 90 days.</p>
   </div></section></div>`;
