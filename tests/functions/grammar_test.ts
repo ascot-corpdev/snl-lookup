@@ -205,7 +205,7 @@ function world(script: Parameters<typeof fakeAnthropic>[0]) {
 {
   ok("query_statutory's fields are plain text, its description lists every id, and its other inputs are as before", (() => {
     const t = C.TOOLS.find((x: any) => x.name === "query_statutory"), f = t.input_schema.properties.fields;
-    return t.strict === true && f.type === "array" && f.items.type === "string" && !("enum" in f.items) && same(t.input_schema.properties.kind.enum, ["company", "group"]) && f.description.includes("surplus") && f.description.includes("loss_lae_ratio");
+    return t.strict === true && f.type === "array" && f.items.type === "string" && !("enum" in f.items) && same(t.input_schema.properties.kind.enum, ["company", "group", "snl"]) && f.description.includes("surplus") && f.description.includes("loss_lae_ratio");
   })());
   ok("field ids are read with spacing and capitals ignored, and unknown ones picked out", same(C.statFieldsFrom([" Surplus", "loss_ratio", "premiums_total", 7]), { fields: ["surplus", "loss_ratio"], bad: ["premiums_total", "7"] }) && same(C.statFieldsFrom(undefined), { fields: [], bad: [] }));
   ok("the loose tools are the same tools, same order and inputs, with strict off", same(C.LOOSE_TOOLS.map((t: any) => t.name), C.TOOLS.map((t: any) => t.name)) && C.LOOSE_TOOLS.every((t: any, i: number) => !("strict" in t) && same(t.input_schema, C.TOOLS[i].input_schema) && t.description === C.TOOLS[i].description) && C.TOOLS.every((t: any) => t.strict === true));

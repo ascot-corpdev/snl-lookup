@@ -9,7 +9,7 @@
 // default schema is the SNOWFLAKE_SCHEMA secret. Which schemas, views, joins and run-date views S&P has is
 // UNCONFIRMED here: it lives only in the owner's saved mapping.
 
-import type { Db } from "./db.ts";
+import type { Db, Entity } from "./db.ts";
 import { shortHash } from "./http.ts";
 import { type Binding, type Snowflake, SNOWFLAKE_NOT_CONFIGURED, SnowflakeError } from "./snowflake.ts";
 
@@ -97,17 +97,28 @@ export const MAP_ONLY_FIELDS: StatFieldId[] = ["dpw_by_state_line"];
     - latest: a column such as a sequence number; only the row with its highest value is kept for each company,
       year, line, state and item (a restated period keeps only its latest version). Up to 3 columns may be listed,
       the first deciding first.
-    - joins[] and where[] entries (and latest columns) may say when: "company" or "group", to be used only for that
-      kind of lookup; a group lookup can then go through a membership view that a company lookup never touches.
-      entity.groupName names the group's name column. distinct: true removes the repeated rows such a join fans
-      out to (not with sum, which would add up only one of two real rows that happen to be equal). */
-/** when: "company" or "group" uses the entry only for that kind of lookup; without it, the entry is always used. */
-export type WhereMap = { column: string; equals?: string; notEquals?: string; in?: string[]; isNull?: boolean; month?: number; startsWith?: string; when?: "company" | "group" };
-export type JoinMap = { view: string; as: string; on: { left: string; right: string }[]; kind?: "inner" | "left"; when?: "company" | "group" };
+    - joins[] and where[] entries (and latest columns) may say when: "company", "group" or "snl", to be used only
+      for that kind of lookup; a group lookup can then go through a membership view that a company lookup never
+      touches. entity.groupName names the group's name column. distinct: true removes the repeated rows such a join
+      fans out to (not with sum, which would add up only one of two real rows that happen to be equal).
+    - entity.snl and entity.snlName (optional): S&P's own SNL group key (SNL groups and sub-groups alike) and its name
+      column. A figure mapped with entity.snl can be looked up by SNL group key (kind "snl"), exactly as entity.group
+      allows a lookup by NAIC group code. Either shape works with no code change: the key on the figures' own view
+      (S&P's consolidated figures for the group, not a sum of the members), or a membership view joined with
+      when: "snl" that maps each company to its SNL group or sub-group (then the members' rows come back, kept apart,
+      as for a NAIC group). Which views and columns hold them is UNCONFIRMED here (S&P may still have to add them):
+      it lives only in the owner's saved mapping. */
+/** The kinds of lookup: by NAIC company code, by NAIC group code, or by S&P's SNL group key (groups and sub-groups). */
+export type Kind = "company" | "group" | "snl";
+export const KINDS: readonly Kind[] = ["company", "group", "snl"];
+/** when: "company", "group" or "snl" uses the entry only for that kind of lookup; without it, the entry is always used. */
+export type WhereMap = { column: string; equals?: string; notEquals?: string; in?: string[]; isNull?: boolean; month?: number; startsWith?: string; when?: Kind };
+export type JoinMap = { view: string; as: string; on: { left: string; right: string }[]; kind?: "inner" | "left"; when?: Kind };
 export type FieldMap = {
   view: string; as?: string; joins?: JoinMap[];
-  /** groupName: the name column for group lookups (falls back to name). */
-  entity: { company?: string; group?: string; name?: string; groupName?: string };
+  /** groupName: the name column for group lookups (falls back to name). snl: the SNL group key column; snlName: its
+      name column (falls back to name), for lookups by SNL group key. */
+  entity: { company?: string; group?: string; name?: string; groupName?: string; snl?: string; snlName?: string };
   year: string; yearIsDate?: boolean;
   value: string;
   line?: string; state?: string;
@@ -117,7 +128,7 @@ export type FieldMap = {
       reinsurer is authorized, or affiliated). Selected as TAG, kept on each row, and grouped on with sum. */
   tag?: string;
   where?: WhereMap[];
-  sum?: boolean; latest?: string | (string | { column: string; when?: "company" | "group" })[];
+  sum?: boolean; latest?: string | (string | { column: string; when?: Kind })[];
   /** SELECT DISTINCT: collapses the repeated rows a join to a list of group members fans out to. Not with sum. */
   distinct?: boolean;
   /** Up to 4 more columns of the same row added to value (a null counts as zero; null only when all are null). */
@@ -159,10 +170,19 @@ function colRef(s: unknown): { alias: string | null; col: string } | null {
 }
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
-type Kind = "company" | "group";
 /** Whether a joins[] or where[] entry (or a latest column) is used for this kind of lookup: always without when. */
 const usedFor = (x: unknown, k: Kind) => !isObj(x) || x.when === undefined || x.when === k;
-const otherKind = (k: Kind): Kind => (k === "company" ? "group" : "company");
+/** The words for one kind of lookup and its code: "NAIC company code", "NAIC group code", "SNL group key". */
+export const KIND_CODE: Record<Kind, string> = { company: "NAIC company code", group: "NAIC group code", snl: "SNL group key" };
+/** An SNL group or sub-group's key: S&P's statutory entity key, a letter prefix and digits (SNL groups and sub-groups
+    share one prefix, so a key doesn't say which level it is). Compared and sent in upper case. */
+export const SNL_KEY = /^[A-Za-z]{1,3}[0-9]{1,12}$/;
+/** A code of each kind: NAIC codes have up to 6 digits; SNL group keys are S&P statutory entity keys (SNL_KEY). */
+export const codeOk = (kind: Kind, code: string) => (kind === "snl" ? SNL_KEY : /^[0-9]{1,6}$/).test(code);
+/** An SNL key as it is sent: trimmed and in upper case, or null when it isn't one. */
+export const snlKey = (v: unknown): string | null => { const k = v === null || v === undefined || typeof v === "object" ? "" : String(v).trim().toUpperCase(); return SNL_KEY.test(k) ? k : null; };
+/** A company or group in plain words when it has no name: "NAIC company 90001", "NAIC group 4410", "SNL group 4012345". */
+export const entityWords = (kind: Kind, code: string) => (kind === "snl" ? `SNL group ${code}` : `NAIC ${kind} ${code}`);
 /** latest as a list of {column, when?}: a single column, or up to 3 (each "ALIAS.COLUMN" or {column, when}). */
 function latestList(f: FieldMap): { column: unknown; when?: unknown }[] {
   const l = f.latest as unknown;
@@ -171,9 +191,9 @@ function latestList(f: FieldMap): { column: unknown; when?: unknown }[] {
 }
 
 /** Everything about a field's mapping that doesn't depend on which figure it is. Returns what is wrong, or null.
-    A joins[] or where[] entry with when: "company" or "group" is used only for that kind of lookup, so the alias
-    checks run once for each kind the mapping can be looked up by (company when it has entity.company, group when
-    it has entity.group). */
+    A joins[] or where[] entry with when: "company", "group" or "snl" is used only for that kind of lookup, so the
+    alias checks run once for each kind the mapping can be looked up by (company when it has entity.company, group
+    when it has entity.group, snl when it has entity.snl). */
 function shapeProblem(f: FieldMap): string | null {
   if (!viewRef(f.view)) return "view must be a view name";
   if (f.as !== undefined && !(typeof f.as === "string" && ALIAS.test(f.as))) return "as must be a short name: letters, digits and _, starting with a letter";
@@ -181,7 +201,8 @@ function shapeProblem(f: FieldMap): string | null {
   if (joins !== undefined && (!Array.isArray(joins) || joins.length > MAX_JOINS)) return `joins must be a list of up to ${MAX_JOINS} joins`;
   const joined = !!joins && joins.length > 0;
   if (joined && f.as === undefined) return "as is needed on the main view when there are joins, so each column can say which view it is in";
-  const whenOk = (w: unknown) => w === undefined || w === "company" || w === "group";
+  const whenOk = (w: unknown) => w === undefined || (KINDS as readonly unknown[]).includes(w);
+  const WHEN_WORDS = 'must be "company", "group" or "snl"';
   // Every alias, in the order declared (the main view's, then each join's), whatever kind of lookup it is for.
   const order: string[] = f.as === undefined ? [] : [f.as.toUpperCase()];
   const whenOf = new Map<string, unknown>();
@@ -191,7 +212,7 @@ function shapeProblem(f: FieldMap): string | null {
     if (!viewRef(j.view)) return `${at}.view must be a view name or SCHEMA.VIEW`;
     if (!(typeof j.as === "string" && ALIAS.test(j.as))) return `${at}.as must be a short name: letters, digits and _, starting with a letter`;
     if (j.kind !== undefined && j.kind !== "inner" && j.kind !== "left") return `${at}.kind must be "inner" or "left"`;
-    if (!whenOk(j.when)) return `${at}.when must be "company" or "group"`;
+    if (!whenOk(j.when)) return `${at}.when ${WHEN_WORDS}`;
     const me = j.as.toUpperCase();
     if (order.includes(me)) return `alias ${me} is declared more than once`;
     if (!Array.isArray(j.on) || j.on.length < 1 || j.on.length > MAX_ON) return `${at}.on must be a list of 1 to ${MAX_ON} {left, right} pairs`;
@@ -206,8 +227,10 @@ function shapeProblem(f: FieldMap): string | null {
       }
     }
   }
-  if (!isObj(f.entity) || (f.entity.company === undefined && f.entity.group === undefined)) return "entity needs a company or group column";
-  const kinds: Kind[] = (["company", "group"] as const).filter((k) => f.entity[k] !== undefined);
+  if (!isObj(f.entity) || (f.entity.company === undefined && f.entity.group === undefined && f.entity.snl === undefined)) return "entity needs a company, group or snl column";
+  const kinds: Kind[] = KINDS.filter((k) => f.entity[k] !== undefined);
+  // An alias missing from one kind's chain is joined only for the kind its join's when names.
+  const onlyFor = (a: string) => `which is only joined for ${whenOf.get(a)} lookups`;
   // The aliases each kind of lookup has, and each join's links checked within that kind's chain.
   const has = new Map<Kind, string[]>();
   for (const kind of kinds) {
@@ -220,7 +243,7 @@ function shapeProblem(f: FieldMap): string | null {
         const sides: string[] = [];
         for (const side of ["left", "right"] as const) {
           const a = colRef(o[side])!.alias!;
-          if (!mine.includes(a)) return `joins[${i}].on[${k}].${side} names alias ${a}, which is only joined for ${otherKind(kind)} lookups`;
+          if (!mine.includes(a)) return `joins[${i}].on[${k}].${side} names alias ${a}, ${onlyFor(a)}`;
           sides.push(a);
         }
         if (!sides.includes(me) || !sides.some((a) => before.includes(a))) return `joins[${i}].on[${k}] must link ${me} to a view named before it`;
@@ -234,13 +257,15 @@ function shapeProblem(f: FieldMap): string | null {
     if (!r) return `${where} must be a column name`;
     if (joined && !r.alias) return `${where} must be ALIAS.COLUMN when there are joins`;
     if (r.alias && !order.includes(r.alias)) return `${where} names alias ${r.alias}, which isn't declared`;
-    for (const k of forKinds) if (r.alias && !has.get(k)!.includes(r.alias)) return `${where} names alias ${r.alias}, which is only joined for ${otherKind(k)} lookups`;
+    for (const k of forKinds) if (r.alias && !has.get(k)!.includes(r.alias)) return `${where} names alias ${r.alias}, ${onlyFor(r.alias)}`;
     return null;
   };
   const inKinds = (ks: Kind[]) => kinds.filter((k) => ks.includes(k));
   const ent = f.entity as Record<string, unknown>;
-  const entityKinds: Record<string, Kind[]> = { company: ["company"], group: ["group"], name: ent.groupName === undefined ? ["company", "group"] : ["company"], groupName: ["group"] };
-  for (const k of ["company", "group", "name", "groupName"] as const) if (ent[k] !== undefined) { const p = col(`entity.${k}`, ent[k], inKinds(entityKinds[k])); if (p) return p; }
+  // name is the name column of every kind that has no name column of its own (groupName, snlName)
+  const entityKinds: Record<string, Kind[]> = { company: ["company"], group: ["group"], snl: ["snl"], groupName: ["group"], snlName: ["snl"],
+    name: ["company", ...(ent.groupName === undefined ? ["group" as const] : []), ...(ent.snlName === undefined ? ["snl" as const] : [])] };
+  for (const k of ["company", "group", "name", "groupName", "snl", "snlName"] as const) if (ent[k] !== undefined) { const p = col(`entity.${k}`, ent[k], inKinds(entityKinds[k])); if (p) return p; }
   for (const k of ["year", "value"] as const) { const p = col(k, f[k]); if (p) return p; }
   for (const k of ["line", "state", "item", "tag"] as const) if (f[k] !== undefined) { const p = col(k, f[k]); if (p) return p; }
   if (f.latest !== undefined) {
@@ -248,7 +273,7 @@ function shapeProblem(f: FieldMap): string | null {
     if (!one && (l.length < 1 || l.length > 3)) return "latest must be a column, or a list of 1 to 3 columns";
     for (const [i, x] of l.entries()) {
       const at = one ? "latest" : `latest[${i}]`;
-      if (!whenOk(x.when)) return `${at}.when must be "company" or "group"`;
+      if (!whenOk(x.when)) return `${at}.when ${WHEN_WORDS}`;
       const p = col(one ? at : at + (isObj((f.latest as unknown[])[i]) ? ".column" : ""), x.column, kinds.filter((k) => usedFor(x, k))); if (p) return p;
     }
   }
@@ -256,7 +281,7 @@ function shapeProblem(f: FieldMap): string | null {
   for (const [i, w] of (f.where ?? []).entries()) {
     const at = `where[${i}]`;
     if (!isObj(w)) return `${at} must be an object with column and one of ${OPS_WORDS}`;
-    if (!whenOk(w.when)) return `${at}.when must be "company" or "group"`;
+    if (!whenOk(w.when)) return `${at}.when ${WHEN_WORDS}`;
     const p = col(`${at}.column`, w.column, kinds.filter((k) => usedFor(w, k))); if (p) return p;
     const ops = WHERE_OPS.filter((k) => w[k] !== undefined);
     if (ops.length !== 1) return `${at} needs exactly one of ${OPS_WORDS}`;
@@ -315,14 +340,16 @@ export function fieldStatus(mapping: Mapping) {
   return STAT_FIELDS.map((f) => { const problem = mapProblem(f.id, mapping.fields[f.id]); return { ...f, mapped: problem === null, problem }; });
 }
 
-export type StatQuery = { kind: "company" | "group"; codes: string[]; fromYear: number; toYear: number };
+/** kind "snl": codes are S&P's SNL group keys (SNL groups and sub-groups), read through entity.snl. */
+export type StatQuery = { kind: Kind; codes: string[]; fromYear: number; toYear: number };
+export const SNL_KEYS_BAD = "Give 1 to 8 SNL group keys: S&P statutory entity keys such as GP1234567 (up to 3 letters, then up to 12 digits).";
 
 export function parseStatQuery(b: Record<string, unknown>, thisYear: number): { ok: true; q: StatQuery; fields: StatFieldId[]; } | { ok: false; message: string } {
   const bad = (message: string) => ({ ok: false as const, message });
-  const kind = b.kind === "group" ? "group" : b.kind === "company" || b.kind === undefined ? "company" : null;
-  if (!kind) return bad('kind must be "company" or "group".');
-  const codes = Array.isArray(b.codes) ? [...new Set(b.codes.map((c) => String(c).trim()))] : [];
-  if (!codes.length || codes.length > 8 || codes.some((c) => !/^[0-9]{1,6}$/.test(c))) return bad("Give 1 to 8 NAIC codes (numbers of up to 6 digits).");
+  const kind: Kind | null = b.kind === undefined ? "company" : (KINDS as readonly unknown[]).includes(b.kind) ? b.kind as Kind : null;
+  if (!kind) return bad('kind must be "company", "group" or "snl".');
+  const codes = Array.isArray(b.codes) ? [...new Set(b.codes.map((c) => kind === "snl" ? String(c).trim().toUpperCase() : String(c).trim()))] : [];
+  if (!codes.length || codes.length > 8 || codes.some((c) => !codeOk(kind, c))) return bad(kind === "snl" ? SNL_KEYS_BAD : "Give 1 to 8 NAIC codes (numbers of up to 6 digits).");
   const toYear = b.toYear === undefined ? thisYear - 1 : Number(b.toYear), fromYear = b.fromYear === undefined ? toYear - 4 : Number(b.fromYear);
   if (!Number.isInteger(fromYear) || !Number.isInteger(toYear) || fromYear < 1990 || toYear > thisYear || fromYear > toYear || toYear - fromYear > 14) return bad("Years must be whole years, at most 15 at a time.");
   const all = STAT_FIELDS.map((f) => f.id) as StatFieldId[];
@@ -351,16 +378,16 @@ type ScreenRead = { years: number[]; states?: string[]; lines?: string[];
     what a sum is grouped on (the screen itself reduces rows to distinct code, year, line, state and value). */
 function figureSelect(database: string, schema: string, m: FieldMap, kind: Kind, codes: string[] | null, fromYear: number, toYear: number, scr?: ScreenRead): { statement: string; bindings: Binding[] } | null {
   const q = { kind, codes: codes ?? [], fromYear, toYear };
-  const entityRef = q.kind === "group" ? m.entity?.group : m.entity?.company;
+  const entityRef = q.kind === "group" ? m.entity?.group : q.kind === "snl" ? m.entity?.snl : m.entity?.company;
   if (!entityRef || !ident(database) || !ident(schema) || shapeProblem(m)) return null;
   // Only names that passed the checks above are written in. An alias goes in double quotes, in upper case.
   const c = (ref: string) => { const r = colRef(ref)!; return r.alias ? `"${r.alias}".${r.col}` : r.col; };
   const from = (ref: string) => { const r = viewRef(ref)!; return `${database}.${r.schema ?? schema}.${r.view}`; };
   const entityCol = c(entityRef), year = m.yearIsDate ? `YEAR(${c(m.year)})` : c(m.year);
   // A group lookup uses only the joins and conditions for every lookup and those marked when: "group"; a company
-  // lookup likewise. So a company lookup never goes through a group's membership view.
+  // or SNL group lookup likewise. So a company lookup never goes through a group's membership view.
   const joins = (m.joins ?? []).filter((j) => usedFor(j, q.kind)), conds = (m.where ?? []).filter((w) => usedFor(w, q.kind));
-  const nameRef = q.kind === "group" ? m.entity.groupName ?? m.entity.name : m.entity.name;
+  const nameRef = q.kind === "group" ? m.entity.groupName ?? m.entity.name : q.kind === "snl" ? m.entity.snlName ?? m.entity.name : m.entity.name;
   const name = nameRef === undefined ? null : c(nameRef), line = m.line === undefined ? null : c(m.line), state = m.state === undefined ? null : c(m.state);
   const item = m.item === undefined ? null : c(m.item);
   // plus: value + each extra column of the same row, a null counted as zero; null when every one is null
@@ -397,7 +424,7 @@ function figureSelect(database: string, schema: string, m: FieldMap, kind: Kind,
   const latest = latestList(m).filter((x) => usedFor(x, q.kind)).map((x) => c(x.column as string));
   // sum: grouped by everything else selected (by position), and by the latest columns when there are any.
   const group = m.sum ? ` GROUP BY 1, ${scr ? "" : "2, "}3, 4, 5${item !== null ? ", 7" : ""}${tag !== null ? ", 8" : ""}${latest.map((l) => `, ${l}`).join("")}` : "";
-  // Rows of each company stay apart in a group lookup, when this lookup's chain has the company column.
+  // Rows of each company stay apart in a group (or SNL group) lookup, when this lookup's chain has the company column.
   const aliases = [m.as, ...joins.map((j) => j.as)].filter((a): a is string => a !== undefined).map((a) => a.toUpperCase());
   const companyRef = m.entity.company === undefined ? null : colRef(m.entity.company)!;
   const company = !m.sum && companyRef && m.entity.company !== entityRef && (!companyRef.alias || aliases.includes(companyRef.alias)) ? c(m.entity.company!) : null;
@@ -771,10 +798,152 @@ export async function naicCodesFor(sf: Snowflake | null, db: Db, database: strin
   return { results: ids.map((id) => answers.get(id)!), asked: ask.length, saved };
 }
 
+// ---------- SNL groups and sub-groups: whether they can be looked up, and finding one by name ----------
+// S&P keeps its own groupings beside the NAIC ones: SNL groups and the sub-groups under them, each with its own key and,
+// where S&P has them, its own consolidated statutory figures (intercompany pooling taken out, so not a sum of the
+// members). A figure mapped with entity.snl can be looked up by that key (kind "snl"), whether the key sits on the
+// figures' view or on a membership view joined with when: "snl"; with entity.snlName too, an SNL group can be found by
+// name. Which views and columns hold them is UNCONFIRMED here: it lives only in the owner's saved mapping, and S&P may
+// have to add them to the share first (nothing in the code changes when it does).
+
+/** mapped: some figure that can be used has entity.snl, so the page offers "SNL group"; find: one of those also has
+    entity.snlName, so SNL groups can be found by name (findSnlGroups); fields: how many figures have entity.snl. */
+export function snlStatus(mapping: Mapping): { mapped: boolean; find: boolean; fields: number } {
+  const ok = snlFields(mapping);
+  return { mapped: ok.length > 0, find: ok.some((id) => mapping.fields[id]!.entity.snlName !== undefined), fields: ok.length };
+}
+/** snlStatus, and list: whether the company list was loaded with SNL group columns, so SNL groups can be found by
+    name there at no Snowflake cost. */
+export async function snlStatusWith(mapping: Mapping, db: Db): Promise<{ mapped: boolean; find: boolean; list: boolean; fields: number }> {
+  const s = snlStatus(mapping);
+  let list = false;
+  try { list = db.hasSnlGroups ? await db.hasSnlGroups() : false; } catch { /* the name search says so when it is used */ }
+  return { mapped: s.mapped, find: s.find, list, fields: s.fields };
+}
+/** The figures that can be used and have an SNL group key column, in the order the app lists figures. */
+function snlFields(mapping: Mapping): StatFieldId[] {
+  return STAT_FIELDS.map((f) => f.id as StatFieldId).filter((id) => { const m = mapping.fields[id]; return !!m && mapProblem(id, m) === null && m.entity.snl !== undefined; });
+}
+/** The figure whose mapping a name search reads: the first one a year with both SNL columns, else the first with both. */
+function snlFindField(mapping: Mapping): FieldMap | null {
+  const ids = snlFields(mapping).filter((id) => mapping.fields[id]!.entity.snlName !== undefined);
+  const id = ids.find((x) => STAT_FIELDS.find((f) => f.id === x)!.by === "year") ?? ids[0];
+  return id ? mapping.fields[id]! : null;
+}
+/** The most SNL groups one name search gives, and how many years back it looks for them. */
+export const SNL_FIND_MAX = 25, SNL_FIND_YEARS = 15;
+/** How long a name search is kept before it is asked of Snowflake again. */
+const SNL_FIND_DAYS = 7;
+/** How long a name search may take: one statement, about ten seconds on S&P's views. */
+export const SNL_FIND_WAIT_MS = 45_000;
+export const SNL_FIND_NOT_MAPPED = "SNL groups can't be found by name yet: the company list has no SNL group columns, and no figure in the mapping has an SNL group key column (entity.snl) with its name column (entity.snlName). Load the company list with its SNL group and subgroup columns (README, step 2a), or a Corp Dev login can map the columns in Field set-up on the Statutory view.";
+export const SNL_NOT_MAPPED = "SNL groups and sub-groups can't be looked up: no figure in the mapping has an SNL group key column (entity.snl). A Corp Dev login can add it in Field set-up on the Statutory view.";
+/** What a name search may be: part of a name (2 to 60 characters, one line) or an SNL group key. null when it can't be used. */
+export function snlFindQuery(v: unknown): string | null {
+  if (typeof v !== "string" && typeof v !== "number") return null;
+  const q = String(v).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").replace(/\s+/g, " ").trim();
+  return q.length >= 2 && q.length <= 60 ? q : null;
+}
+
+/** UNCONFIRMED until the owner maps entity.snl and entity.snlName: the one statement that finds SNL groups whose name
+    contains q (case ignored), or whose key is q when q is an SNL key, among those with rows for the figure in the
+    last SNL_FIND_YEARS years. It reads the figure's own view, joins (those for SNL group lookups) and conditions, so
+    every group it finds has that figure. One row per key: its name (the largest when it changed) and the latest year.
+    q is bound, never written into the SQL; %, _ and ! in it are matched as themselves (! is the escape). */
+export function buildSnlFindSql(database: string, schema: string, m: FieldMap, q: string, thisYear: number): { statement: string; bindings: Binding[] } | null {
+  if (!ident(database) || !ident(schema) || shapeProblem(m) || m.entity.snl === undefined || m.entity.snlName === undefined || snlFindQuery(q) !== q) return null;
+  const c = (ref: string) => { const r = colRef(ref)!; return r.alias ? `"${r.alias}".${r.col}` : r.col; };
+  const from = (ref: string) => { const r = viewRef(ref)!; return `${database}.${r.schema ?? schema}.${r.view}`; };
+  const key = c(m.entity.snl), name = c(m.entity.snlName), year = m.yearIsDate ? `YEAR(${c(m.year)})` : c(m.year);
+  let source = from(m.view) + (m.as === undefined ? "" : ` AS "${m.as.toUpperCase()}"`);
+  for (const j of (m.joins ?? []).filter((j) => usedFor(j, "snl"))) source += ` ${j.kind === "left" ? "LEFT JOIN" : "JOIN"} ${from(j.view)} AS "${j.as.toUpperCase()}" ON ${j.on.map((o) => `${c(o.left)} = ${c(o.right)}`).join(" AND ")}`;
+  const isKey = snlKey(q);
+  const bindings: Binding[] = [{ type: "TEXT", value: `%${q.replace(/[!%_]/g, (ch) => "!" + ch)}%` }];
+  if (isKey) bindings.push({ type: "TEXT", value: isKey });
+  bindings.push({ type: "FIXED", value: String(thisYear - SNL_FIND_YEARS) }, { type: "FIXED", value: String(thisYear) });
+  let where = `${key} IS NOT NULL AND (${name} ILIKE ? ESCAPE '!'${isKey ? ` OR ${key} = ?` : ""}) AND ${year} BETWEEN ? AND ?`;
+  for (const w of (m.where ?? []).filter((w) => usedFor(w, "snl"))) {
+    const col = c(w.column);
+    if (w.equals !== undefined) { where += ` AND ${col} = ?`; bindings.push({ type: "TEXT", value: w.equals }); }
+    else if (w.notEquals !== undefined) { where += ` AND ${col} <> ?`; bindings.push({ type: "TEXT", value: w.notEquals }); }
+    else if (w.in !== undefined) { where += ` AND ${col} IN (${w.in.map(() => "?").join(", ")})`; bindings.push(...w.in.map((v) => ({ type: "TEXT" as const, value: v }))); }
+    else if (w.isNull !== undefined) where += ` AND ${col} ${w.isNull ? "IS NULL" : "IS NOT NULL"}`;
+    else if (w.month !== undefined) { where += ` AND MONTH(${col}) = ?`; bindings.push({ type: "FIXED", value: String(w.month) }); }
+    else if (w.startsWith !== undefined) { where += ` AND STARTSWITH(${col}, ?)`; bindings.push({ type: "TEXT", value: w.startsWith }); }
+  }
+  return { statement: `SELECT ${key} AS CODE, MAX(${name}) AS NAME, MAX(${year}) AS YR FROM ${source} WHERE ${where} GROUP BY ${key} ORDER BY 2, 1 LIMIT ${SNL_FIND_MAX + 1}`, bindings };
+}
+
+/** One SNL group or sub-group found: level "group" or "subgroup" (from the company list's columns; from Snowflake, from
+    the name, which S&P ends "(SNL ... Subgroup)" for a sub-group), members: how many companies in the company list
+    are in it (null from Snowflake), latestYear: the latest year S&P has the figure for (null from the company list). */
+export type SnlMatch = { key: string; name: string | null; level: "group" | "subgroup"; members: number | null; latestYear: number | null };
+/** source "list": found in the company list (no Snowflake cost); "snowflake": through the mapping's name column. */
+export type SnlFindAnswer = { q: string; matches: SnlMatch[]; more: boolean; source: "list" | "snowflake"; fetchedAt: string; fromStore: boolean };
+const levelOfName = (name: string | null): "group" | "subgroup" => (name && /\bsub-?\s?group\b/i.test(name) ? "subgroup" : "group");
+
+/** The SNL groups and sub-groups that companies of the company list belong to (their snlGroupKey and snlGroupName,
+    snlSubgroupKey and snlSubgroupName), whose name contains q (case ignored) or whose key is q, once each with how
+    many companies are in it, groups and sub-groups alike, sorted by name. Pure: no I/O. */
+export function snlGroupsFromList(entities: Entity[], q: string): { matches: SnlMatch[]; more: boolean } {
+  const want = q.toLowerCase(), key = snlKey(q);
+  const found = new Map<string, { name: string | null; level: "group" | "subgroup"; members: Set<string> }>();
+  for (const e of entities) {
+    const who = String(e.spStatEntityId ?? e.companyId ?? e.institutionId ?? e.naicCompanyCode ?? e.companyName ?? "").toUpperCase();
+    for (const [level, k, n] of [["group", e.snlGroupKey, e.snlGroupName], ["subgroup", e.snlSubgroupKey, e.snlSubgroupName]] as const) {
+      const id = snlKey(k), name = textOf(n);
+      if (!id || !(id === key || (name && name.toLowerCase().includes(want)))) continue;
+      const g = found.get(id) ?? { name: null, level, members: new Set<string>() };
+      if (!g.name && name) g.name = name.slice(0, 200);
+      g.members.add(who);
+      found.set(id, g);
+    }
+  }
+  const all = [...found].map(([k, g]) => ({ key: k, name: g.name, level: g.level, members: g.members.size, latestYear: null }))
+    .sort((a, b) => (a.name ?? a.key).localeCompare(b.name ?? b.key) || a.key.localeCompare(b.key));
+  return { matches: all.slice(0, SNL_FIND_MAX), more: all.length > SNL_FIND_MAX };
+}
+
+/** The "snl-find" action: SNL groups and sub-groups by name (or key). The company list first, when it was loaded with
+    its SNL group columns (scripts/companies.mjs): no Snowflake cost. Otherwise Snowflake through the mapping, in ONE
+    statement, each search saved for SNL_FIND_DAYS (and for this mapping only), so asking again costs nothing. sf is
+    null when Snowflake isn't set up. */
+export async function findSnlGroups(sf: Snowflake | null, db: Db, database: string, schema: string, mapping: Mapping, q: string, opts: { now: number; refresh?: boolean; waitMs?: number }): Promise<SnlFindAnswer> {
+  const listed = db.entitiesInSnlGroup ? snlGroupsFromList(await db.entitiesInSnlGroup(q, 1000), q) : { matches: [], more: false };
+  const m = snlFindField(mapping), at = new Date(opts.now).toISOString();
+  if (listed.matches.length || !m) {
+    if (!listed.matches.length && !(db.hasSnlGroups && await db.hasSnlGroups())) throw new SnowflakeError("not_mapped", SNL_FIND_NOT_MAPPED);
+    return { q, ...listed, source: "list", fetchedAt: at, fromStore: false };
+  }
+  const thisYear = new Date(opts.now).getUTCFullYear();
+  const id = "discover:snl." + await shortHash(JSON.stringify(["snl-find", q.toLowerCase(), thisYear, m]));
+  const saved = opts.refresh ? null : await db.getStore(id);
+  if (saved && opts.now - Date.parse(saved.fetched_at) < SNL_FIND_DAYS * 86_400_000) {
+    const d = saved.doc as Partial<SnlFindAnswer>;
+    if (Array.isArray(d.matches)) return { q, matches: d.matches, more: d.more === true, source: "snowflake", fetchedAt: saved.fetched_at, fromStore: true };
+  }
+  if (!sf) throw new SnowflakeError("not_configured", SNOWFLAKE_NOT_CONFIGURED);
+  const sql = buildSnlFindSql(database, schema, m, q, thisYear);
+  if (!sql) throw new SnowflakeError("sql", "SNOWFLAKE_DATABASE or SNOWFLAKE_SCHEMA isn't a valid name. Check those two secrets on Supabase.");
+  const res = await sf.query(sql.statement, sql.bindings, opts.waitMs ?? SNL_FIND_WAIT_MS);
+  const seen = new Set<string>(), matches: SnlMatch[] = [];
+  for (const r of res.rows) {
+    const key = snlKey(r.CODE);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    const yr = Number(r.YR), name = textOf(r.NAME);
+    matches.push({ key, name: name ? name.slice(0, 200) : null, level: levelOfName(name), members: null, latestYear: Number.isInteger(yr) && yr >= 1900 && yr <= 2200 ? yr : null });
+  }
+  const more = matches.length > SNL_FIND_MAX || res.truncated;
+  const doc = { matches: matches.slice(0, SNL_FIND_MAX), more };
+  await db.putStore({ id, kind: "discover", label: `SNL groups "${q.slice(0, 60)}"`, doc });
+  return { q, ...doc, source: "snowflake", fetchedAt: at, fromStore: false };
+}
+
 export type StatRow = { code: string; year: number; line: string | null; state: string | null; value: number | null; item?: string | null; tag?: string | null };
 export type StatField = { id: StatFieldId; label: string; unit: "usd" | "pct"; by: "year" | "line" | "state" | "item" | "state_line"; mapped: boolean; error: string | null; rows: StatRow[] };
 export type StatResult = {
-  kind: "company" | "group"; codes: string[]; fromYear: number; toYear: number;
+  kind: Kind; codes: string[]; fromYear: number; toYear: number;
   entities: { code: string; name: string | null }[]; fields: StatField[]; loaded: { view: string; at: string }[]; truncated: boolean; source: string;
   /** "schema" when loaded lists schemas and their run dates (the mapping's loaded entry), not views from LOADTRACKER. */
   loadedBy?: "schema";
@@ -830,6 +999,7 @@ async function runFigures(sf: Snowflake, database: string, schema: string, mappi
     const sql = buildSql(database, schema, meta.by === "item" ? m : { ...m, item: undefined, tag: undefined }, q);
     if (!sql) {
       const error = !ident(database) || !ident(schema) ? "SNOWFLAKE_DATABASE or SNOWFLAKE_SCHEMA isn't a valid name. Check those two secrets on Supabase."
+        : q.kind === "snl" ? "This field has no SNL group column mapped (entity.snl), so it can't be looked up by SNL group key."
         : `This field has no ${q.kind} column mapped, so it can't be looked up by ${q.kind} code.`;
       parts[i] = part({ ...base, mapped: false, error, rows: [] });
       continue;

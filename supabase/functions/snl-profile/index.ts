@@ -1,5 +1,5 @@
 // Company profiles for SNL lookup: the figures, the plain text and Claude's text for a profile deck of one insurer,
-// by NAIC company or group code. The page builds the PowerPoint file itself, on the team's template (kept in
+// by NAIC company or group code, or by S&P's SNL group key (an SNL group or sub-group, when mapped). The page builds the PowerPoint file itself, on the team's template (kept in
 // private storage, migration 0004). See _shared/profile.ts for what goes into a profile.
 // Any signed-in login may call it. Built ready to switch on: until Snowflake is set up, "facts" and "draft" answer
 // "not set up yet" (a saved result still opens), and "sample" always works.
@@ -9,9 +9,10 @@
 // Deploy: supabase functions deploy snl-profile --no-verify-jwt
 //
 // POST /functions/v1/snl-profile  {"action": ...}
-//   status                       -> {statutory: {configured, mapped, fields}, claude: {configured}, filings: {configured}}
+//   status                       -> {statutory: {configured, mapped, fields, snl}, claude: {configured}, filings: {configured}}
 //   sample                       -> {facts, text}: made-up figures, no S&P, Snowflake or Claude call
-//   facts {kind, code, toYear?}  -> {facts, text}: the plain text
+//   facts {kind, code, toYear?}  -> {facts, text}: the plain text. kind "company" or "group" (a NAIC code) or "snl" (an SNL
+//                                   group key; S&P's consolidated figures, and no filings, which are searched by company)
 //   draft {kind, code, toYear?}  -> {facts, text, usage, jobId}: Claude's text, or the plain text with a note
 //     A draft counts as one of the login's questions for the day and is kept as a finished answer in snl_jobs, so the
 //     day's count and cost, "Past answers" and the 30-day clean-up all include it.
@@ -39,7 +40,7 @@ import { adminClient, type Env, type Json, readBody, sleep, type WhoIs, whoIs, w
 import { type Db, supabaseDb } from "../_shared/db.ts";
 import { credsReady, Snowflake, snowflakeCreds, SnowflakeError } from "../_shared/snowflake.ts";
 import { fieldStatus, getMapping, MAP_ONLY_FIELDS } from "../_shared/statutory.ts";
-import { companiesMapped } from "../_shared/statutory.ts";
+import { codeOk, companiesMapped, entityWords, type Kind, KINDS, SNL_NOT_MAPPED, snlStatus, snlStatusWith } from "../_shared/statutory.ts";
 import { type Gate, makeGate, planLimits, Spgmi, SpgmiError } from "../_shared/spgmi.ts";
 import { answerLines, buildFacts, clean, DRAFT_TIME_MS, draftText, NOTES, plainText, PROFILE_CALL_MS, PROFILE_MAX_SP_REQUESTS, PROFILE_QUERY_YEARS, sampleFacts } from "../_shared/profile.ts";
 import { buildFilingsFacts, draftFilingsText, filingsAnswerLines, filingsPlainText, filingsSampleFacts, FP_DRAFT_SEARCH_MS, FP_MAX_SP_REQUESTS, FP_SEARCH_MS, FpRefused, parseFilingsProfile } from "../_shared/profile.ts";
@@ -88,13 +89,14 @@ function snowflakeAnswer(e: unknown): { status: number; body: Record<string, unk
 }
 
 /** kind, code and toYear from the body, or the reason they can't be used. */
-export function parseProfile(b: Record<string, unknown>, thisYear: number): { ok: true; kind: "company" | "group"; code: string; toYear: number } | { ok: false; message: string } {
-  if (b.kind !== "company" && b.kind !== "group") return { ok: false, message: 'kind must be "company" or "group".' };
-  const code = typeof b.code === "string" || typeof b.code === "number" ? String(b.code).trim() : "";
-  if (!/^[0-9]{1,6}$/.test(code)) return { ok: false, message: "Give a NAIC code: a number of up to 6 digits." };
+export function parseProfile(b: Record<string, unknown>, thisYear: number): { ok: true; kind: Kind; code: string; toYear: number } | { ok: false; message: string } {
+  if (!(KINDS as readonly unknown[]).includes(b.kind)) return { ok: false, message: 'kind must be "company", "group" or "snl".' };
+  const kind = b.kind as Kind;
+  const raw = typeof b.code === "string" || typeof b.code === "number" ? String(b.code).trim() : "", code = kind === "snl" ? raw.toUpperCase() : raw;
+  if (!codeOk(kind, code)) return { ok: false, message: kind === "snl" ? "Give an SNL group key: an S&P statutory entity key such as GP1234567 (up to 3 letters, then up to 12 digits)." : "Give a NAIC code: a number of up to 6 digits." };
   const toYear = b.toYear === undefined || b.toYear === null ? thisYear - 1 : typeof b.toYear === "string" && /^\d{4}$/.test(b.toYear.trim()) ? Number(b.toYear) : b.toYear;
   if (typeof toYear !== "number" || !Number.isInteger(toYear) || toYear - (PROFILE_QUERY_YEARS - 1) < 1990 || toYear > thisYear) return { ok: false, message: `The last year must be a whole year from ${1990 + PROFILE_QUERY_YEARS - 1} to ${thisYear}.` };
-  return { ok: true, kind: b.kind, code, toYear };
+  return { ok: true, kind, code, toYear };
 }
 
 async function serve(req: Request, deps: Deps, json: Json): Promise<Response> {
@@ -123,7 +125,7 @@ async function serve(req: Request, deps: Deps, json: Json): Promise<Response> {
 
   if (body.action === "status") {
     const fields = fieldStatus(mapping).filter((f) => !MAP_ONLY_FIELDS.includes(f.id));   // the figures a profile asks for
-    return json(200, { statutory: { configured: sfConfigured, mapped: fields.some((f) => f.mapped), fields: fields.map((f) => ({ id: f.id, label: f.label, mapped: f.mapped })), ...(companiesMapped(mapping) ? { codes: true } : {}) }, claude: { configured: claude }, filings: { configured: spConfigured } });
+    return json(200, { statutory: { configured: sfConfigured, mapped: fields.some((f) => f.mapped), fields: fields.map((f) => ({ id: f.id, label: f.label, mapped: f.mapped })), ...(companiesMapped(mapping) ? { codes: true } : {}), snl: await snlStatusWith(mapping, db) }, claude: { configured: claude }, filings: { configured: spConfigured } });
   }
   if (body.action === "screen-fill") return await serveScreenFill(body, { deps, json, db, who, clock, claude, mapping });
   if (body.action === "filings_facts" || body.action === "filings_draft") return await serveFilings(body, { deps, json, db, who, clock, start, claude, spCreds, spConfigured });
@@ -133,6 +135,7 @@ async function serve(req: Request, deps: Deps, json: Json): Promise<Response> {
   if (drafting && !claude) return json(503, { error: "not_configured", message: CLAUDE_NOT_CONFIGURED });
   const parsed = parseProfile(body, new Date(start).getUTCFullYear());
   if (!parsed.ok) return json(400, { error: "bad", message: parsed.message });
+  if (parsed.kind === "snl" && !snlStatus(mapping).mapped) return json(409, { error: "not_mapped", message: SNL_NOT_MAPPED });
 
   // One answer at a time and a daily limit, as for questions to Claude. Checked before any work, so a refused
   // draft is never counted.
@@ -180,7 +183,7 @@ async function serve(req: Request, deps: Deps, json: Json): Promise<Response> {
   // day's total. The row is created only now, so a profile that couldn't be built isn't counted.
   const b = await busy();
   if (b) return b;
-  const name = facts.entity.name ?? `NAIC ${parsed.kind} ${parsed.code}`;
+  const name = facts.entity.name ?? entityWords(parsed.kind, parsed.code);
   const jobId = await db.createJob(who.id, `Profile text for ${clean(name, 200)}`);
   if (!jobId) return json(500, { error: "server", message: "The profile text couldn't be started. Try again." });
   await db.claimJob(jobId, ["queued"]);
@@ -189,7 +192,7 @@ async function serve(req: Request, deps: Deps, json: Json): Promise<Response> {
   const Y = facts.years;
   const result = {
     answer: answerLines(facts, out.text), sources: [], table: null,
-    lookups: [{ tool: "profile", detail: `NAIC ${parsed.kind} ${parsed.code}, ${Y.length ? `${Y[0]} to ${Y[Y.length - 1]}` : "years n/d"}` }],
+    lookups: [{ tool: "profile", detail: `${entityWords(parsed.kind, parsed.code)}, ${Y.length ? `${Y[0]} to ${Y[Y.length - 1]}` : "years n/d"}` }],
     caps: out.text.note ? [out.text.note] : [], model: out.model, usage: out.usage,
     profile: { kind: parsed.kind, code: parsed.code, by: out.text.by },
   };

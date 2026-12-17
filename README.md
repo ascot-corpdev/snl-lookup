@@ -91,6 +91,8 @@ npm run companies -- check PATH/TO/LIST.csv
 
 It prints which column it took for each field and the first three companies. If it picked the wrong column, name it yourself, for example `--company-id "Your heading"` (the full list of options is at the top of `scripts/companies.mjs`).
 
+**SNL groups and subgroups (optional).** Add S&P's four SNL grouping columns to the export: SNL group name, SNL subgroup name, and the S&P statutory entity key of each (keys such as `GP1234567`; groups and subgroups share the prefix). Headings containing "SNL Group Name", "SNL Subgroup Name", "SNL Group ... Key" and "SNL Subgroup ... Key" are recognised; otherwise name them with `--snl-group-name`, `--snl-group-key`, `--snl-subgroup-name` and `--snl-subgroup-key`. A company with a group and no subgroup is fine. `check` prints how many companies are in an SNL group and subgroup. Once loaded, people can find SNL groups and subgroups by name on the Statutory, Profile and Combination views, from the company list, at no Snowflake cost (see [SNL groups and subgroups](#snl-groups-and-subgroups)). If the list has an SNL group name column and no other group name column, that column is also used as the group name, as before.
+
 4. Load it, with the same address and secret key as for logins:
 
 ```bash
@@ -432,7 +434,7 @@ S&P's documents do not give the view or column names for SNL Insurance Regulator
 What each part does:
 
 - **`view`, `as`, `joins`:** the main view and up to 8 joined views, each with a short name of its own. With joins, every column is written `NAME.COLUMN`.
-- **`entity`:** the columns for the NAIC company code, the NAIC group code and the name (`groupName` for a group lookup). A join or condition marked `"when": "group"` is used only for lookups by group code, and `"when": "company"` only for lookups by company code.
+- **`entity`:** the columns for the NAIC company code, the NAIC group code and the name (`groupName` for a group lookup), and optionally the SNL group key and name (`snl`, `snlName`; see [SNL groups and subgroups](#snl-groups-and-subgroups)). A join or condition marked `"when": "group"` is used only for lookups by group code, `"when": "company"` only for lookups by company code, and `"when": "snl"` only for lookups by SNL group key.
 - **`year`, `yearIsDate`, `value`, `plus`:** the year (or a date to take the year from), the value, and up to 4 more columns of the same row to add to it.
 - **`line`, `state`, `stateStrip`, `item`:** the column for the line of business, the state (with a prefix to take off), or the counterparty.
 - **`tag`:** for a figure with an `item` column only: a second column that describes each item, such as whether a reinsurer is authorized. The profile uses it to show how much is owed by reinsurers that aren't authorized.
@@ -440,6 +442,20 @@ What each part does:
 - **`latest`:** keeps only the row with the highest value of a column, such as a sequence number.
 - **`sum`, `distinct`, `scale`:** add up rows that share everything else; drop repeated rows; multiply the stored value (1000 when the view holds thousands of dollars, 100 when a ratio is held as a fraction). `sum` and `distinct` can't be used together.
 - **`loaded`:** the run-date view each schema has and its date column, so the page can say when S&P last updated each part of its database.
+
+#### SNL groups and subgroups
+
+S&P has its own groupings beside the NAIC ones: SNL groups, and SNL subgroups under some of them. Each has an S&P statutory entity key (such as `GP1234567`). Where S&P keeps figures for the grouping itself, they are S&P's consolidated statutory figures, with intercompany pooling taken out, so they are not the sum of the member companies. Every view with a group lookup (Statutory, Profile, Combination base and target) and Ask Claude can look them up by key, as kind "SNL group", once a figure is mapped with two more `entity` fields (placeholder names):
+
+```json
+"entity": { "company": "E.NAIC_CD", "name": "E.ENTITY_NAME", "snl": "SG.SNL_KEY", "snlName": "SG.SNL_NAME" }
+```
+
+- **`entity.snl`:** the column with the SNL group or subgroup key. Without it a figure simply doesn't offer "SNL group"; the views say so, and Corp Dev sees how to set it up.
+- **`entity.snlName`:** its name column (falls back to `name`). With it, SNL groups can also be found by name on Snowflake (one short statement, saved for a week); a company list loaded with its SNL columns (step 2a) is searched first and costs nothing.
+- Joins, `where` entries and `latest` columns marked `"when": "snl"` are used only for SNL group lookups, as `"when": "group"` is for NAIC groups.
+
+Two shapes work without any code change: the key on the figures' own view, where S&P has rows for the grouping itself (its consolidated figures); or a membership view that maps each company to its SNL group or subgroup, joined with `"when": "snl"` (then the member companies' figures come back, one row each, as for a NAIC group). **If neither is in your Snowflake data yet, ask S&P to add the SNL group and subgroup key and name columns to the share, then map them here; nothing else changes.** After changing the mapping, nothing needs deploying. This feature itself needs the functions deployed once (step 3, plus `snl-profile` from step 10).
 
 **Find NAIC codes by name (optional).** If Find by name shows "Can't be added: the company list has no NAIC company code for it", add a `companies` entry beside `fields` in the mapping. It names the view where each S&P institution id has its NAIC company code (placeholder names):
 

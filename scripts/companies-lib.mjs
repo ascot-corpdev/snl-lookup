@@ -37,14 +37,24 @@ function parseAll(text) {
   return rows.map((r) => r.map((c) => c.trim()));
 }
 
-export const FIELDS = ["companyName", "companyId", "institutionId", "naicCompanyCode", "naicGroupCode", "naicGroupName", "spStatEntityId"];
-export const FLAGS = { "--name": "companyName", "--company-id": "companyId", "--institution-id": "institutionId", "--naic": "naicCompanyCode", "--group-code": "naicGroupCode", "--group-name": "naicGroupName", "--stat-id": "spStatEntityId" };
+export const FIELDS = ["companyName", "companyId", "institutionId", "naicCompanyCode", "naicGroupCode", "naicGroupName", "spStatEntityId", "snlGroupName", "snlGroupKey", "snlSubgroupName", "snlSubgroupKey"];
+export const FLAGS = { "--name": "companyName", "--company-id": "companyId", "--institution-id": "institutionId", "--naic": "naicCompanyCode", "--group-code": "naicGroupCode", "--group-name": "naicGroupName", "--stat-id": "spStatEntityId",
+  "--snl-group-name": "snlGroupName", "--snl-group-key": "snlGroupKey", "--snl-subgroup-name": "snlSubgroupName", "--snl-subgroup-key": "snlSubgroupKey" };
+/** The optional SNL group columns: S&P's own groupings, each a name and a key (an S&P statutory entity key). Saved on a
+    company only when the list has them, and merged like the NAIC group (supabase/functions/_shared/db.ts: SNL_FIELDS). */
+export const SNL_FIELDS = ["snlGroupName", "snlGroupKey", "snlSubgroupName", "snlSubgroupKey"];
 
 const norm = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
 // Likely headings for each field, most specific first. A heading matches when it equals one of these or, for
 // the longer ones, contains it. Group columns are matched before the company's own, so "Group name" is never
 // taken for the company name.
 const LIKELY = {
+  // S&P's SNL groupings, matched first so their headings ("SNL Group Name", "SNL Subgroup Stat Entity Key") are never
+  // taken for the NAIC group or the company's own statutory key. Sub-groups before groups.
+  snlSubgroupKey: ["snlsubgroupstatentitykey", "snlsubgroupstatutoryentitykey", "snlsubgroupentitykey", "snlsubgroupkey", "subgroupstatentitykey", "subgroupkey"],
+  snlSubgroupName: ["snlsubgroupname", "snlsubgroup", "subgroupname", "subgroup"],
+  snlGroupKey: ["snlgroupstatentitykey", "snlgroupstatutoryentitykey", "snlgroupentitykey", "snlgroupkey"],
+  snlGroupName: ["snlgroupname", "snlgroup"],
   naicGroupName: ["naicgroupname", "groupname", "group"],
   naicGroupCode: ["naicgroupcode", "naicgroupnumber", "naicgroup", "groupcode", "groupnumber"],
   spStatEntityId: ["spstatentityid", "statentityid", "statutoryentityid", "spstatutoryentitykey", "statutoryentitykey", "snlstatentitykey", "statentitykey"],
@@ -53,7 +63,7 @@ const LIKELY = {
   naicCompanyCode: ["naiccompanycode", "naiccompanynumber", "naiccocode", "naiccode", "naicnumber", "cocode", "naic"],
   companyName: ["companyname", "entityname", "institutionname", "legalname", "company", "entity", "name"],
 };
-const ORDER = ["naicGroupName", "naicGroupCode", "spStatEntityId", "institutionId", "companyId", "naicCompanyCode", "companyName"];
+const ORDER = ["snlSubgroupKey", "snlSubgroupName", "snlGroupKey", "snlGroupName", "naicGroupName", "naicGroupCode", "spStatEntityId", "institutionId", "companyId", "naicCompanyCode", "companyName"];
 
 /** Which column holds each field, from the headings. `named` is {field: heading} from the flags and wins. */
 export function matchColumns(headings, named = {}) {
@@ -70,6 +80,9 @@ export function matchColumns(headings, named = {}) {
     if (at < 0) for (const want of LIKELY[field].filter((w) => w.length >= 8)) { at = keys.findIndex((k, i) => !taken.has(i) && k.includes(want)); if (at >= 0) break; }
     if (at >= 0) { cols[field] = at; taken.add(at); }
   }
+  // A list with an SNL group name and no other group name column: that column is the group name too, as it was before
+  // the SNL columns were read on their own, so group look-ups by name work as they did.
+  if ("snlGroupName" in cols && !("naicGroupName" in cols) && !("naicGroupName" in named)) cols.naicGroupName = cols.snlGroupName;
   return { cols, problems };
 }
 
@@ -89,6 +102,8 @@ export function cleanId(v) {
   return /^\d{1,12}$/.test(s) && Number(s) > 0 ? String(Number(s)) : null;
 }
 const cleanCode = (v) => { const s = String(v ?? "").trim().replace(/\.0+$/, ""); return /^\d{1,6}$/.test(s) ? s : null; };
+/** An SNL group or sub-group key: an S&P statutory entity key such as GP1234567, in upper case; anything else is null. */
+export const cleanSnlKey = (v) => { const s = String(v ?? "").trim().toUpperCase().replace(/\.0+$/, ""); return /^[A-Z]{1,3}[0-9]{1,12}$/.test(s) ? s : null; };
 const cleanText = (v, max) => { const s = String(v ?? "").replace(/\s+/g, " ").trim(); return s && !/^(n\/?a|na|null|none|-+)$/i.test(s) ? s.slice(0, max) : null; };
 
 // The same key and label the functions use (supabase/functions/_shared/db.ts: entityKey, entityLabel). A company
@@ -121,6 +136,9 @@ export function readCompanies(text, named = {}) {
       institutionId: cleanId(cell(r, "institutionId")), spStatEntityId: cleanText(cell(r, "spStatEntityId"), 20),
       naicGroupCode: cleanCode(cell(r, "naicGroupCode")), naicGroupName: cleanText(cell(r, "naicGroupName"), 200),
     };
+    // the SNL group columns, only when the list has them and the cell holds something
+    const snl = { snlGroupName: cleanText(cell(r, "snlGroupName"), 200), snlGroupKey: cleanSnlKey(cell(r, "snlGroupKey")), snlSubgroupName: cleanText(cell(r, "snlSubgroupName"), 200), snlSubgroupKey: cleanSnlKey(cell(r, "snlSubgroupKey")) };
+    for (const k of SNL_FIELDS) if (snl[k]) e[k] = snl[k];
     if (!companyName) { skipped.noName++; continue; }
     const key = entityKey(e);
     if (!key) { skipped.noId++; continue; }
@@ -139,6 +157,9 @@ export function readCompanies(text, named = {}) {
     counts: {
       withCompanyId: companies.filter((c) => c.companyId).length, institutionOnly: companies.filter((c) => !c.companyId && c.institutionId).length,
       naicOnly: companies.filter((c) => !canSearchFilings(c)).length, withNaic:companies.filter((c) => c.naicCompanyCode).length, withGroup: companies.filter((c) => c.naicGroupName).length,
+      // only for a list with SNL group columns
+      ...(SNL_FIELDS.some((f) => f in cols) ? { withSnlGroup: companies.filter((c) => c.snlGroupKey).length, withSnlSubgroup: companies.filter((c) => c.snlSubgroupKey).length,
+        snlGroups: new Set(companies.map((c) => c.snlGroupKey).filter(Boolean)).size, snlSubgroups: new Set(companies.map((c) => c.snlSubgroupKey).filter(Boolean)).size } : {}),
     },
   };
 }
@@ -156,9 +177,10 @@ export function batches(items, size = 500) {
 /** What `check` and `load` print about a list that was read. */
 export function describe(r) {
   const n = (x) => x.toLocaleString("en-US");
-  const label = { companyName: "Company name", companyId: "S&P company id", institutionId: "S&P institution id", naicCompanyCode: "NAIC company code", naicGroupCode: "NAIC group code", naicGroupName: "Group name", spStatEntityId: "S&P statutory entity id" };
+  const label = { companyName: "Company name", companyId: "S&P company id", institutionId: "S&P institution id", naicCompanyCode: "NAIC company code", naicGroupCode: "NAIC group code", naicGroupName: "Group name", spStatEntityId: "S&P statutory entity id",
+    snlGroupName: "SNL group name", snlGroupKey: "SNL group key", snlSubgroupName: "SNL subgroup name", snlSubgroupKey: "SNL subgroup key" };
   const lines = [`Headings found on row ${r.headingRow}.`, "", "Columns used:"];
-  for (const f of FIELDS) lines.push(`  ${label[f].padEnd(24)} ${r.columns[f] ? `"${r.columns[f]}"` : "not in this list"}`);
+  for (const f of FIELDS) if (!SNL_FIELDS.includes(f) || r.counts.withSnlGroup !== undefined) lines.push(`  ${label[f].padEnd(24)} ${r.columns[f] ? `"${r.columns[f]}"` : "not in this list"}`);
   if (r.unused.length) lines.push("", `Columns not used: ${r.unused.map((h) => `"${h}"`).join(", ")}`);
   lines.push("", `${n(r.companies.length)} companies to load:`,
     `  ${n(r.counts.withCompanyId + r.counts.institutionOnly)} can be used to search filings:`,
@@ -167,6 +189,9 @@ export function describe(r) {
     `  ${n(r.counts.naicOnly)} for statutory figures only: a NAIC company code but no S&P id, so their filings can't be searched`,
     `  ${n(r.counts.withNaic)} with a NAIC company code, so their statutory figures can be found by name`,
     `  ${n(r.counts.withGroup)} with a group name`);
+  if (r.counts.withSnlGroup !== undefined) lines.push(`  ${n(r.counts.withSnlGroup)} in an SNL group (${n(r.counts.snlGroups)} SNL groups) and ${n(r.counts.withSnlSubgroup)} in an SNL subgroup (${n(r.counts.snlSubgroups)} subgroups): these can be found by name as SNL groups`);
+  const keyless = r.companies.filter((c) => (c.snlGroupName && !c.snlGroupKey) || (c.snlSubgroupName && !c.snlSubgroupKey)).length;
+  if (keyless) lines.push(`  ${n(keyless)} with an SNL group or subgroup name but no key: they can't be looked up as SNL groups until the list has the key columns`);
   // A company with a statutory key lands on the row already saved with the same key (and its S&P ids) on load.
   const withStatKey = r.companies.filter((c) => c.spStatEntityId).length;
   if (withStatKey) lines.push(`  ${n(withStatKey)} with an S&P statutory entity key: loading merges each into a company already in the directory with the same key, which keeps its S&P ids`);
@@ -208,6 +233,8 @@ export function mergeEntity(older, newer, opts = {}) {
   const out = {};
   for (const k of FIELD_ORDER) out[k] = pick(k, newer, older);
   if (opts.keepGroup) for (const k of ["naicGroupCode", "naicGroupName"]) out[k] = pick(k, older, newer);
+  // the SNL group columns, merged as the NAIC group is, and kept only on rows where either has them
+  for (const k of SNL_FIELDS) { const v = opts.keepGroup ? pick(k, older, newer) : pick(k, newer, older); if (v !== null) out[k] = v; }
   out.companyName = out.companyName ?? "";
   return out;
 }

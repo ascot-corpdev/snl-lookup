@@ -12,6 +12,9 @@ export type StoreRow = { id: string; kind: StoreKind; label: string; doc: Record
 export type Entity = {
   companyId: string | null; companyName: string; naicCompanyCode: string | null; institutionId: string | null;
   spStatEntityId: string | null; naicGroupCode: string | null; naicGroupName: string | null;
+  /** From a company list loaded with S&P's SNL group columns (optional, only on rows that have them): the company's
+      SNL group and SNL sub-group, each a name and its key (an S&P statutory entity key, such as GP1234567). */
+  snlGroupName?: string | null; snlGroupKey?: string | null; snlSubgroupName?: string | null; snlSubgroupKey?: string | null;
 };
 
 /** A NAIC company code found for an institution id, with its NAIC group when one came with it. */
@@ -131,6 +134,12 @@ export interface Db {
       without NAIC group codes still has group names. */
   entitiesInGroupName(groupName: string, limit: number): Promise<Entity[]>;
   getSetting(id: string): Promise<Record<string, unknown> | null>;
+  // ---------- SNL groups and sub-groups in the company list (optional, so a stand-in without them still works) ----------
+  /** Companies whose SNL group or sub-group name contains the text (any letter case), or whose SNL group or sub-group
+      key is the text (any letter case). */
+  entitiesInSnlGroup?(text: string, limit: number): Promise<Entity[]>;
+  /** Whether any company in the company list has an SNL group key. */
+  hasSnlGroups?(): Promise<boolean>;
   // ---------- NAIC codes looked up on Snowflake (statutory.ts naicCodesFor); optional, so a stand-in without them still works ----------
   /** The companies in the company list with one of these institution ids, each with what any other row of the same
       company knows (a NAIC-only row with the same statutory key, say). */
@@ -294,6 +303,8 @@ export function oneEach(entities: Entity[]): Entity[] {
 const ID_FIELDS = ["companyId", "institutionId", "naicCompanyCode", "spStatEntityId"] as const;
 const OTHER_FIELDS = ["companyName", "naicGroupCode", "naicGroupName"] as const;
 const FIELD_ORDER = ["companyId", "companyName", "naicCompanyCode", "institutionId", "spStatEntityId", "naicGroupCode", "naicGroupName"] as const;
+/** The optional SNL group columns of a loaded list (scripts/companies.mjs). */
+export const SNL_FIELDS = ["snlGroupName", "snlGroupKey", "snlSubgroupName", "snlSubgroupKey"] as const;
 /** A filled-in value as text, or null for empty, missing or not a plain value. "1" and 1 are the same id. */
 const filled = (v: unknown): string | null => (v === null || v === undefined || typeof v === "object" || typeof v === "boolean" ? null : String(v).trim() || null);
 /** An id as two rows are compared on it: the statutory entity key in upper case, the others as filled. */
@@ -320,6 +331,8 @@ export function mergeEntity(older: Entity, newer: Entity, opts: { keepGroup?: bo
   const out = {} as Entity;
   for (const k of FIELD_ORDER) (out as Record<string, unknown>)[k] = pick(k, newer, older);
   if (opts.keepGroup) for (const k of ["naicGroupCode", "naicGroupName"] as const) out[k] = pick(k, older, newer);
+  // the SNL group columns, merged as the NAIC group is, and kept only on rows where either has them
+  for (const k of SNL_FIELDS) { const v = opts.keepGroup ? pick(k, older, newer) : pick(k, newer, older); if (v !== null) out[k] = v; }
   out.companyName = out.companyName ?? "";
   return out;
 }
@@ -519,6 +532,25 @@ export function supabaseDb(sb: SupabaseClient, now: () => number = Date.now): Db
       if (!pattern) return [];
       const { data } = await sb.from("snl_store").select("doc").eq("kind", "entity").ilike("doc->>naicGroupName", pattern).order("label").limit(limit);
       return await withPartners((data ?? []).map((r) => r.doc as Entity), limit);
+    },
+    async entitiesInSnlGroup(text, limit) {
+      const out: Entity[] = [];
+      const key = text.trim().toUpperCase();
+      // a key: letters then digits only, so it can't change the filter; compared as saved (upper case) and as typed
+      if (/^[A-Z]{1,3}[0-9]{1,12}$/.test(key)) for (const k of ["snlGroupKey", "snlSubgroupKey"]) {
+        const { data } = await sb.from("snl_store").select("doc").eq("kind", "entity").in(`doc->>${k}`, [...new Set([key, text.trim()])]).limit(limit);
+        out.push(...(data ?? []).map((r) => r.doc as Entity));
+      }
+      const pattern = groupNamePattern(text);
+      if (pattern) for (const k of ["snlGroupName", "snlSubgroupName"]) {
+        const { data } = await sb.from("snl_store").select("doc").eq("kind", "entity").ilike(`doc->>${k}`, pattern).order("label").limit(limit);
+        out.push(...(data ?? []).map((r) => r.doc as Entity));
+      }
+      return oneEach(out).slice(0, limit);
+    },
+    async hasSnlGroups() {
+      const { data } = await sb.from("snl_store").select("id").eq("kind", "entity").not("doc->>snlGroupKey", "is", null).limit(1);
+      return !!data && data.length > 0;
     },
     async entitiesByInstitution(ids) {
       const inst = [...new Set(ids.filter((i) => /^\d{1,12}$/.test(i)))];

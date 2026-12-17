@@ -13,13 +13,15 @@
 // an S&P id can be searched for filings; one with a NAIC code can be found by name on the Statutory view. Headings are matched
 // automatically. To name a column yourself:
 //   --name "..."  --company-id "..."  --institution-id "..."  --naic "..."  --group-code "..."  --group-name "..."  --stat-id "..."
+// Optional, S&P's own groupings (found by name as SNL groups on the Statutory, Profile and Combination views):
+//   --snl-group-name "..."  --snl-group-key "..."  --snl-subgroup-name "..."  --snl-subgroup-key "..."
 //
 // Needs for load and count: SUPABASE_URL and SUPABASE_SECRET_KEY (the sb_secret_... key), as for logins.mjs.
 
 import { readFileSync } from "node:fs";
 import { batches, describe, entityIdsOf, FLAGS, planEntityWrites, planRows, readCompanies, tidyPlan } from "./companies-lib.mjs";
 
-const USAGE = 'Usage: node scripts/companies.mjs check <file.csv> | load <file.csv> | count | tidy [--apply]   (optional: --name "Heading" --company-id "Heading" --institution-id "Heading" --naic "Heading" --group-code "Heading" --group-name "Heading" --stat-id "Heading")';
+const USAGE = 'Usage: node scripts/companies.mjs check <file.csv> | load <file.csv> | count | tidy [--apply]   (optional: --name "Heading" --company-id "Heading" --institution-id "Heading" --naic "Heading" --group-code "Heading" --group-name "Heading" --stat-id "Heading" --snl-group-name "Heading" --snl-group-key "Heading" --snl-subgroup-name "Heading" --snl-subgroup-key "Heading")';
 
 const args = process.argv.slice(2);
 const cmd = args.shift();

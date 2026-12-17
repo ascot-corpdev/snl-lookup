@@ -71,6 +71,15 @@ export function memoryDb(clock: Clock) {
       return withSameCompanies(oneEach(rows.map((r) => r.doc as unknown as Entity)).slice(0, limit), entityDocs()).slice(0, limit);
     },
     async getSetting(id) { return settings.get(id) ?? null; },
+    // SNL groups and sub-groups of the company list: the same filters the real one sends (a key in any letter case, or
+    // the text anywhere in either name, any letter case)
+    async entitiesInSnlGroup(text, limit) {
+      const key = text.trim().toUpperCase(), pattern = groupNamePattern(text);
+      const re = pattern ? new RegExp("^" + pattern.split("%").map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*") + "$", "is") : null;
+      const hit = (e: any) => (/^[A-Z]{1,3}[0-9]{1,12}$/.test(key) && [e.snlGroupKey, e.snlSubgroupKey].some((k) => String(k ?? "").toUpperCase() === key)) || (!!re && [e.snlGroupName, e.snlSubgroupName].some((n) => re.test(String(n ?? ""))));
+      return oneEach(entityDocs().filter(hit)).slice(0, limit);
+    },
+    async hasSnlGroups() { return entityDocs().some((e: any) => !!e.snlGroupKey); },
     // NAIC codes looked up on Snowflake: read by institution id, with partners as the real one; fill only where empty
     async entitiesByInstitution(ids) { return withSameCompanies(entityDocs().filter((e) => ids.includes(String(e.institutionId ?? "").trim())), entityDocs()); },
     async fillEntityCodes(fills) {
