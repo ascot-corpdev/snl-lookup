@@ -6,7 +6,7 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { batches, cleanId, describe, entityKey, entityLabel, findHeadingRow, matchColumns, parseDelimited, readCompanies, toStoreRows } from "../../scripts/companies-lib.mjs";
+import { batches, cleanId, cleanSnlKey, describe, entityKey, entityLabel, findHeadingRow, FLAGS, matchColumns, mergeEntity, parseDelimited, readCompanies, toStoreRows } from "../../scripts/companies-lib.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const script = join(here, "../../scripts/companies.mjs");
@@ -80,6 +80,31 @@ const sp = readCompanies(SP_EXPORT);
 ok("an S&P export loads with no flags, from its heading row down", sp.ok && sp.headingRow === 3 && sp.columns.spStatEntityId === "S&P Statutory Entity Key" && sp.columns.institutionId === "S&P Institution Key" && same(sp.unused, []), sp);
 ok("each company keeps its statutory entity key and institution key", same(sp.companies.map((c) => [c.companyName, c.institutionId, c.spStatEntityId, c.naicGroupName]), [["Calloway Insurance Co", "5000001", "C90001", "Calloway Group (SNL P&C Group)"], ["Calloway Coastal Co", "5000003", "C90003", "Calloway Group (SNL P&C Group)"]]), sp.companies);
 ok("S&P's second row of field codes is left out, as a row with no id, and the blank row is skipped", sp.companies.length === 2 && !sp.companies.some((c) => /SNL_/.test(c.companyName)) && same(sp.skipped, { noName: 0, noId: 1 }), sp.skipped);
+
+// ---------- SNL groups and subgroups (optional columns): made-up names and keys ----------
+const SNL_HEAD = ["Entity Name", "S&P Statutory Entity Key", "SNL Group Name", "SNL Subgroup Name", "SNL Group Stat Entity Key", "SNL Subgroup Stat Entity Key"];
+ok("the SNL group and subgroup columns are matched with no flags, never taken for the company's own key", same(cols(SNL_HEAD),
+  { snlSubgroupKey: "SNL Subgroup Stat Entity Key", snlSubgroupName: "SNL Subgroup Name", snlGroupKey: "SNL Group Stat Entity Key", snlGroupName: "SNL Group Name", spStatEntityId: "S&P Statutory Entity Key", companyName: "Entity Name", naicGroupName: "SNL Group Name" }), cols(SNL_HEAD));
+ok("with a NAIC group name column of its own, that stays the group name", cols([...SNL_HEAD, "NAIC Group Name"]).naicGroupName === "NAIC Group Name" && cols([...SNL_HEAD, "NAIC Group Name"]).snlGroupName === "SNL Group Name");
+ok("each can be named with a flag", FLAGS["--snl-group-key"] === "snlGroupKey" && FLAGS["--snl-subgroup-name"] === "snlSubgroupName" && same(cols(["Insurer", "Key", "Grp", "GrpKey"], { companyName: "Insurer", spStatEntityId: "Key", snlGroupName: "Grp", snlGroupKey: "GrpKey" }), { companyName: "Insurer", spStatEntityId: "Key", snlGroupName: "Grp", snlGroupKey: "GrpKey", naicGroupName: "Grp" }));
+ok("SNL keys are letters then digits, kept in upper case", cleanSnlKey(" gp4012345 ") === "GP4012345" && cleanSnlKey("GP4012345.0") === "GP4012345" && [cleanSnlKey("4012345"), cleanSnlKey("n/a"), cleanSnlKey("GP12; DROP"), cleanSnlKey("ABCD1"), cleanSnlKey("")].every((v) => v === null));
+const SNL_LIST = [
+  "Company Name,S&P Institution Key,NAIC Company Code," + SNL_HEAD.slice(1).join(","),
+  "Calloway Insurance Co,5000001,90001,C90001,Calloway Mutual (SNL P&C Group),Calloway Personal (SNL P&C Subgroup),gp4012345,GP4012399",
+  "Calloway Home Co,5000002,90002,C90002,Calloway Mutual (SNL P&C Group),Calloway Personal (SNL P&C Subgroup),GP4012345,GP4012399",
+  "Tarrow Mutual Insurance Co,5000107,90107,C90107,Tarrow Mutual (SNL P&C Group),,GP4020001,",
+  "Nonesuch Casualty Co,5000108,90108,C90108,Nonesuch (SNL P&C Group),,n/a,",
+].join("\n");
+const sl = readCompanies(SNL_LIST);
+ok("each company keeps its SNL group and subgroup, keys in upper case", same(sl.companies.map((c) => [c.snlGroupName ?? null, c.snlGroupKey ?? null, c.snlSubgroupName ?? null, c.snlSubgroupKey ?? null]),
+  [["Calloway Mutual (SNL P&C Group)", "GP4012345", "Calloway Personal (SNL P&C Subgroup)", "GP4012399"], ["Calloway Mutual (SNL P&C Group)", "GP4012345", "Calloway Personal (SNL P&C Subgroup)", "GP4012399"], ["Tarrow Mutual (SNL P&C Group)", "GP4020001", null, null], ["Nonesuch (SNL P&C Group)", null, null, null]]), sl.companies);
+ok("a company with a group and no subgroup has no subgroup fields at all, and the group name is the group name too", !("snlSubgroupKey" in sl.companies[2]) && !("snlSubgroupName" in sl.companies[2]) && sl.companies[2].naicGroupName === "Tarrow Mutual (SNL P&C Group)");
+const slSaid = describe(sl);
+ok("the summary counts SNL groups and subgroups, and names keyless ones", slSaid.includes("3 in an SNL group (2 SNL groups) and 2 in an SNL subgroup (1 subgroups)") && slSaid.includes("1 with an SNL group or subgroup name but no key") && slSaid.includes('SNL subgroup key         "SNL Subgroup Stat Entity Key"'), slSaid);
+ok("a list without SNL columns is summarised as before", !/SNL (sub)?group/i.test(describe(r)) && !("withSnlGroup" in r.counts));
+const older = { companyId: "4000001", companyName: "Calloway Insurance Co", naicCompanyCode: "90001", institutionId: "5000001", spStatEntityId: "C90001", naicGroupCode: null, naicGroupName: "Calloway Mutual", snlGroupName: "Calloway Mutual (SNL P&C Group)", snlGroupKey: "GP4012345" };
+const fromSearch = { companyId: "4000001", companyName: "Calloway Insurance Co", naicCompanyCode: "90001", institutionId: null, spStatEntityId: null, naicGroupCode: null, naicGroupName: null };
+ok("merging keeps the SNL columns, and a search result without them never clears them", same(mergeEntity(older, fromSearch, { keepGroup: true }).snlGroupKey, "GP4012345") && mergeEntity(older, fromSearch).snlGroupName === "Calloway Mutual (SNL P&C Group)" && !("snlSubgroupKey" in mergeEntity(older, fromSearch)) && !("snlGroupKey" in mergeEntity(fromSearch, fromSearch)));
 
 // ---------- the rows saved ----------
 const rows = toStoreRows(r.companies, "2026-11-13T12:00:00.000Z");

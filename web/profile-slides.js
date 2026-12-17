@@ -128,7 +128,7 @@
   function entityName(f) {
     var e = f.entity || {};
     var n = flat(e.name) || (e.kind === "group" ? flat(e.groupName) : "");
-    return n || "NAIC " + (e.kind === "group" ? "group " : "company ") + flat(e.code);
+    return n || (e.kind === "snl" ? "SNL group " : "NAIC " + (e.kind === "group" ? "group " : "company ")) + flat(e.code);
   }
   function hasFilings(f) { return !!f.filings && !f.filings.unavailable; }
   // the detailed profile's part of the facts, or null for facts made before it existed

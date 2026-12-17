@@ -25,7 +25,7 @@ import { groupChoices, MAX_IDS, planSearch, resolveEntity, sameId } from "./fili
 import type { Env } from "./http.ts";
 import type { Snowflake } from "./snowflake.ts";
 import { type Spgmi, SpgmiError } from "./spgmi.ts";
-import { MAP_ONLY_FIELDS, type Mapping, savedOrFreshStatutory, STAT_FIELDS, type StatField, type StatFieldId, type StatResult } from "./statutory.ts";
+import { entityWords, type Kind, MAP_ONLY_FIELDS, type Mapping, savedOrFreshStatutory, STAT_FIELDS, type StatField, type StatFieldId, type StatResult } from "./statutory.ts";
 import { addUsage, answerUsage, DEFAULT_MODEL, FALLBACK_BETA, makeClient, newState, type Segment } from "./chat.ts";
 import type { IndexRow, IndexState } from "./db.ts";
 import { anthropicReason, askJsonPrompt, jsonIn, schemaRefused } from "./digest.ts";
@@ -104,7 +104,8 @@ export type Detail = {
 export type Missing = { field: string; label: string; reason: string };
 export type Facts = {
   version: 1; sample: boolean; asOf: string;
-  entity: { kind: "company" | "group"; code: string; name: string | null; groupName: string | null; naicGroupCode: string | null };
+  /** kind "snl": code is S&P's SNL group key and the figures are S&P's own consolidation of that SNL group or sub-group. */
+  entity: { kind: Kind; code: string; name: string | null; groupName: string | null; naicGroupCode: string | null };
   years: number[]; source: string;
   series: Partial<Record<SeriesId, Arr>>;
   derived: Derived;
@@ -182,8 +183,10 @@ const anyValue = (a: Arr | undefined): a is Arr => !!a && a.some((v) => v !== nu
 export type Directory = { name: string | null; groupName: string | null; groupCode: string | null; companyIds: number[]; institutionIds: number[]; members: number };
 
 /** What the company list (snl_store entities) says about the company or group: its name and group, and the S&P ids
-    a filing search needs (for a group, those of its member companies, up to PROFILE_MAX_COMPANIES). */
-export async function lookUpDirectory(db: Db, kind: "company" | "group", code: string): Promise<Directory> {
+    a filing search needs (for a group, those of its member companies, up to PROFILE_MAX_COMPANIES). An SNL group key
+    isn't in the company list, so an SNL group has nothing here: its name comes from S&P's figures, and no filings. */
+export async function lookUpDirectory(db: Db, kind: Kind, code: string): Promise<Directory> {
+  if (kind === "snl") return { name: null, groupName: null, groupCode: null, companyIds: [], institutionIds: [], members: 0 };
   const found: Entity[] = kind === "company"
     ? (await db.findEntities(code, 50)).filter((e) => String(e.naicCompanyCode ?? "") === code)
     : await db.entitiesInGroup(code, 200);
@@ -248,7 +251,7 @@ export function topSeven<T>(items: T[], other: (rest: T[]) => T): T[] {
 const share = (v: number | null, total: number | null) => (total === null || total <= 0 ? null : round(div(v, total)! * 100, 4));
 
 /** The facts of contract 1, from a statutory result, the company list and the filings. Pure: no I/O. */
-export function factsFrom(stat: StatResult | null, dir: Directory, filings: FactsFilings, o: { kind: "company" | "group"; code: string; asOf: string; fromYear: number; toYear: number; sample?: boolean; filingsDetail?: FilingsFacts }): Facts {
+export function factsFrom(stat: StatResult | null, dir: Directory, filings: FactsFilings, o: { kind: Kind; code: string; asOf: string; fromYear: number; toYear: number; sample?: boolean; filingsDetail?: FilingsFacts }): Facts {
   const field = (id: StatFieldId) => stat?.fields.find((f) => f.id === id);
   const missing = new Map<string, string>();
   const problem = (id: StatFieldId): string | null => {
@@ -339,7 +342,7 @@ export function factsFrom(stat: StatResult | null, dir: Directory, filings: Fact
     missing.set(f.id, reason);
   }
 
-  const statName = o.kind === "company" ? clean(stat?.entities.find((e) => e.code === o.code)?.name, 120) : null;
+  const statName = o.kind === "company" || o.kind === "snl" ? clean(stat?.entities.find((e) => e.code === o.code)?.name, 120) : null;
   return {
     version: 1, sample: o.sample === true, asOf: o.asOf,
     entity: { kind: o.kind, code: o.code, name: statName ?? dir.name, groupName: dir.groupName, naicGroupCode: dir.groupCode },
@@ -552,7 +555,8 @@ function detailFrom(years: number[], series: Partial<Record<SeriesId, Arr>>, fie
 // ---------- filings ----------
 
 export const FILINGS_NOT_SET_UP = "S&P filings aren't set up yet, so recent filings can't be searched.";
-export const NO_SP_ID = { company: "This company has no S&P id in the company list, so its filings can't be searched.", group: "No company in this group has an S&P id in the company list, so the group's filings can't be searched." };
+export const NO_SP_ID = { company: "This company has no S&P id in the company list, so its filings can't be searched.", group: "No company in this group has an S&P id in the company list, so the group's filings can't be searched.",
+  snl: "S&P filings are searched by company, and an SNL group key isn't in the company list, so this SNL group's filings aren't part of the profile. Profile one of its companies, or its NAIC group, for filings." };
 export const FILINGS_LIMIT = `The filing search stopped at the limit of ${PROFILE_MAX_SP_REQUESTS} S&P requests for one profile, so recent filings aren't shown.`;
 /** Two-letter codes, used for a profile's search only when S&P's own list of filing states can't be had. */
 export const US_STATES = "AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY".split(" ");
@@ -600,13 +604,14 @@ export function filingsFacts(a: Pick<SearchAnswer, "rows" | "total" | "capped">,
 }
 
 /** The filings part of a profile. Never throws for S&P: whatever stops the search becomes {unavailable: reason}. */
-export async function profileFilings(api: Spgmi | null, db: Db, dir: Directory, kind: "company" | "group", asOf: string, t: { now: () => number; deadline: number }): Promise<FactsFilings> {
+export async function profileFilings(api: Spgmi | null, db: Db, dir: Directory, kind: Kind, asOf: string, t: { now: () => number; deadline: number }): Promise<FactsFilings> {
   return (await profileFilingsDetail(api, db, dir, kind, asOf, t)).filings;
 }
 
 /** The filings part of a profile and, from the same rows (no more S&P requests), the same search in detail: the
     filings profile's facts (filingsFactsFrom) with marks and every state. No detail when the search couldn't run. */
-export async function profileFilingsDetail(api: Spgmi | null, db: Db, dir: Directory, kind: "company" | "group", asOf: string, t: { now: () => number; deadline: number }): Promise<{ filings: FactsFilings; detail?: FilingsFacts }> {
+export async function profileFilingsDetail(api: Spgmi | null, db: Db, dir: Directory, kind: Kind, asOf: string, t: { now: () => number; deadline: number }): Promise<{ filings: FactsFilings; detail?: FilingsFacts }> {
+  if (kind === "snl") return { filings: { unavailable: NO_SP_ID.snl } };
   if (!api) return { filings: { unavailable: FILINGS_NOT_SET_UP } };
   if (!dir.companyIds.length && !dir.institutionIds.length) return { filings: { unavailable: NO_SP_ID[kind] } };
   const { from, to } = filingWindow(asOf);
@@ -637,7 +642,7 @@ export type BuildCtx = {
     not_mapped are thrown, as snl-statutory gives them), the company list, and the filings.
     figures, when given, is told how many of the figures that can be run came back (done of of) and how many are still
     pending: those didn't fit in this call, and asking again carries on from where it stopped. */
-export async function buildFacts(ctx: BuildCtx, q: { kind: "company" | "group"; code: string; toYear: number }, figures?: { done?: number; of?: number; pending?: number }): Promise<Facts> {
+export async function buildFacts(ctx: BuildCtx, q: { kind: Kind; code: string; toYear: number }, figures?: { done?: number; of?: number; pending?: number }): Promise<Facts> {
   const asOf = new Date(ctx.start).toISOString().slice(0, 10);
   const fromYear = q.toYear - (PROFILE_QUERY_YEARS - 1);
   const stat = await savedOrFreshStatutory(ctx.sf, ctx.db, ctx.database, ctx.schema, ctx.mapping, { kind: q.kind, codes: [q.code], fromYear, toYear: q.toYear }, PROFILE_FIELDS,
@@ -1222,6 +1227,7 @@ Figures
 - Write dollar amounts in $M with one decimal and commas ($1,234.5M), percentages to one decimal (98.4%), multiples to one decimal (1.8x), negatives in parentheses, and "n/d" for anything missing.
 - Figures from facts.derived are calculations: mark them "(derived)". So are the figures facts.detail.derived lists (for example shares of the largest lines, states and reinsurers, recoverables as a share of surplus, and the change in an accident year's loss ratio): mark them "(derived)" too. Every other figure is as reported. Mark your own judgements "(inferred)".
 - facts.detail.accidentYears gives each accident year's loss and DCC ratio (net losses and defense and cost containment expenses to net premiums earned, from Schedule P; it leaves out adjusting and other expenses, so it is not the loss and LAE ratio) as each statement year reported it (values line up with facts.years); a change is in percentage points, and positive is worse.
+- facts.entity.kind says whose figures these are: "company" is one company's own statutory statement; "group" is a NAIC group, by its NAIC group code; "snl" is an SNL group or sub-group, S&P's own grouping: where S&P has figures for the grouping itself they are S&P's consolidated figures, with intercompany pooling taken out, so they are not the sum of its member companies; otherwise they are its member companies' figures, as for a NAIC group. Say "group" or "SNL group" accordingly, never "company", when the figures are for a group.
 - If a section's figures are missing (facts.missing, or facts.filings.unavailable), say so briefly in that section.
 - An empty filings result means S&P returned nothing for the search. It doesn't show that nothing was filed.
 - facts.filingsInDetail, when it is there, is the same 12-month search in detail: totals of rate, rule and form filings, rate changes, filings by state, the states S&P returned nothing for (noneReturned) and any not searched (notSearched), the latest form and rule filings, and marks. Draft the filings section from it. A rate impact is S&P's overall figure for one filing, not weighted by premium; for a filing that isn't approved it may be the change asked for, so say so. A mark is the app's reading of a filing's wording, an inference: write that a filing "may be" a new program, a new form, a company new to a state or a withdrawal, mark it "(inferred)", and never state it as fact.
@@ -1382,7 +1388,7 @@ export async function askClaude<T extends { by: "plain" | "claude"; note: string
 export function answerLines(facts: Facts, text: ProfileText): Segment[] {
   const e = facts.entity, Y = facts.years;
   const lines = [
-    `Profile text for ${e.name ?? `NAIC ${e.kind} ${e.code}`} (NAIC ${e.kind} code ${e.code}), figures ${Y.length ? `${Y[0]} to ${Y[Y.length - 1]}` : "n/d"}. ${text.by === "claude" ? "Written by Claude from the statutory figures and filings shown in the profile." : "The plain text, written by the app."}`,
+    `Profile text for ${e.name ?? entityWords(e.kind, e.code)} (${e.kind === "snl" ? `SNL group key ${e.code}` : `NAIC ${e.kind} code ${e.code}`}), figures ${Y.length ? `${Y[0]} to ${Y[Y.length - 1]}` : "n/d"}. ${text.by === "claude" ? "Written by Claude from the statutory figures and filings shown in the profile." : "The plain text, written by the app."}`,
     `Cover: ${text.cover.subtitle}`,
   ];
   const names: Record<typeof SECTIONS[number], string> = { summary: "Executive summary", premium: "Premium", underwriting: "Underwriting", earnings: "Earnings", balance: "Balance sheet", capital: "Capital", reserves: "Reserves", reinsurance: "Reinsurance", filings: "Recent filings" };

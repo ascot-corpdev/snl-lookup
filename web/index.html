@@ -2503,7 +2503,7 @@ function askScreen(){
   }
   if(S.view==="statutory" && S.st.res && S.st.status && S.st.status.configured && S.st.status.mapped){
     const r=S.st.res;
-    return {view:"statutory", query:{kind:r.kind==="group"?"group":"company", codes:(Array.isArray(r.codes)?r.codes:[]).map(String), fromYear:+r.fromYear, toYear:+r.toYear}, companies:names(r.entities)};
+    return {view:"statutory", query:{kind:r.kind==="group"||r.kind==="snl"?r.kind:"company", codes:(Array.isArray(r.codes)?r.codes:[]).map(String), fromYear:+r.fromYear, toYear:+r.toYear}, companies:names(r.entities)};
   }
   if(S.view==="profile") return pfScreen();
   if(S.view==="snapshot") return snapScreen();
@@ -3162,6 +3162,56 @@ function libListHTML(){
     ${l.openErr?`<p class="err" id="libOpenErr" role="alert">${esc(l.openErr)}</p>`:""}${body}</section>`;
 }
 
+/* ---------- SNL groups and sub-groups (lookup kind "snl") ----------
+   S&P's own groupings beside the NAIC ones: SNL groups and the sub-groups under them, each with its own S&P key and S&P's
+   consolidated statutory figures (intercompany pooling taken out, so not a sum of the members). Offered beside "NAIC
+   group code" on the Statutory, Profile and Combination views when the saved field mapping has an SNL group key column
+   (the statutory function's status says snl.mapped); found by name through the statutory function's "snl-find" action
+   when the mapping also has the SNL group's name column (snl.find). Otherwise each view says how to set it up. */
+/* An SNL group or sub-group key is S&P's statutory entity key: a letter prefix and digits, such as GP4012345 (groups
+   and sub-groups share the prefix, so a key doesn't say which it is). Sent in upper case. */
+const snlKeyOk = c => /^[A-Za-z]{1,3}[0-9]{1,12}$/.test(String(c??"").trim());
+const kindCodeOk = (kind, c) => kind==="snl" ? snlKeyOk(c) : naicOk(c);
+/* "NAIC 90001", "NAIC group 4410", "SNL group 4012345": a code with the words for its kind (pfEntLabel's style). */
+const kindWords = kind => kind==="snl" ? "SNL group" : kind==="group" ? "NAIC group" : "NAIC";
+const kindLabel = (kind, code) => `${kindWords(kind)} ${code}`;
+/* The shorter label the Statutory view has always used: "NAIC 90001" for a company or a group, "SNL group 4012345". */
+const codeLabel = (kind, code) => kind==="snl" ? `SNL group ${code}` : `NAIC ${code}`;
+const kindCodeName = kind => kind==="snl" ? "SNL group key" : kind==="group" ? "NAIC group code" : "NAIC company code";
+const kindCodeBad = kind => kind==="snl" ? "SNL group keys are S&P statutory entity keys: up to 3 letters, then up to 12 digits, like GP4012345." : "NAIC codes are numbers of up to 6 digits, like 90001.";
+const snlOn = s => !!(s && s.snl && s.snl.mapped);
+const snlFindOn = s => !!(s && s.snl && s.snl.mapped && (s.snl.find || s.snl.list));
+const SNL_SETUP_CD = "To look up SNL groups and sub-groups, map the SNL group key column in the field set-up. If it isn't in your Snowflake data yet, ask S&P to add it, then map it; nothing else changes.";
+const snlLevel = m => m && m.level==="subgroup" ? "SNL subgroup" : "SNL group";
+const SNL_SETUP_READER = "SNL groups and sub-groups can't be looked up yet. Ask Corp Dev to set this up.";
+/* The line under "Look up by" when the mapping can't look up SNL groups. */
+function snlSetupHTML(id){ return `<p class="t2" id="${id}" style="margin:4px 0 0">${esc(isCorpDev()?SNL_SETUP_CD:SNL_SETUP_READER)}</p>`; }
+/* The "SNL group" button of a "Look up by" choice, or the set-up note: kind is the chosen kind, act and extra the
+   button's data attributes. */
+function snlKindBtn(s, kind, act, extra){ return snlOn(s) ? `<button type="button" class="btn sm" data-act="${act}" data-k="snl"${extra||""} aria-pressed="${kind==="snl"}">SNL group</button>` : ""; }
+/* Find SNL groups by name: one statement on S&P's statutory data, saved for a week. fd is the view's finder. */
+async function snlLookup(fd, q, still){
+  fd.busy=true; fd.err=""; fd.note=""; fd.matches=null; fd.asked=q; fd.nl=null; fd.src="snl"; fd.more=false; render();
+  const r=await callFn("snl-statutory",{action:"snl-find", q});
+  if(!S.session || !still()) return;
+  fd.busy=false;
+  if(r.data){ fd.matches=(Array.isArray(r.data.matches)?r.data.matches:[]).filter(m=>m&&typeof m==="object"&&snlKeyOk(m.key)); fd.more=r.data.more===true; }
+  else if(r.err!=="signin") fd.err="Couldn't look that up. "+errText(r);
+  render();
+}
+/* The SNL groups found, each with its button (btn(m) gives it), or why there are none. */
+function snlFoundHTML(fd, idp, btn){
+  const calm=t=>`<div class="info" id="${idp}_findNote" role="status"><span>${t}</span></div>`;
+  if(fd.busy) return `<p class="t2" id="${idp}_finding" role="status">Looking for SNL groups and subgroups…${pbHTML("find-"+idp, {name:"Looking up SNL groups", small:true})}</p>`;
+  if(fd.matches===null || fd.src!=="snl") return "";
+  if(!fd.matches.length) return calm(`No SNL group or subgroup matches "${esc(fd.asked)}". Try a shorter part of the name, or type its SNL key in the box above.`);
+  return `<ul class="matches" id="${idp}_matches" aria-label="Matching SNL groups">${fd.matches.map(m=>`<li><div><div class="t1">${esc(blank(m.name)?kindLabel("snl", m.key):m.name)}</div><div class="t2">${[`${snlLevel(m)} ${esc(m.key)}`, isNum(m.members)?plural(+m.members,"company in the company list","companies in the company list"):"", isNum(m.latestYear)?`figures to ${esc(m.latestYear)}`:""].filter(Boolean).join(" · ")}</div></div><span class="inline">${btn(m)}</span></li>`).join("")}</ul>`
+    + (fd.more?`<p class="t2" id="${idp}_more">Only the first ${fd.matches.length} are shown. Type more of the name to narrow it down.</p>`:"");
+}
+/* What Find by name says it does for each kind, and the note when SNL groups can't be found by name. */
+const findWhat = (kind, adds) => kind==="snl" ? `part of an SNL group or subgroup's name, or its SNL key` : `part of a company or group name, or a NAIC code${adds?`; ${adds}`:""}`;
+function snlNoFindHTML(id){ return `<div class="info" id="${id}" role="status"><span>${isCorpDev()?"To find SNL groups and subgroups by name, load the company list with its SNL group and subgroup columns (README, step 2a), or map the SNL group's name column (<code>entity.snlName</code>) in the field set-up. Until then, type the SNL group key.":"Finding SNL groups by name isn't set up, so type the SNL group key. Ask Corp Dev to set this up."}</span></div>`; }
+
 /* ---------- Statutory ---------- */
 async function loadStatStatus(){
   const st=S.st; if(st.loading) return;
@@ -3172,12 +3222,12 @@ async function loadStatStatus(){
   if(r.data) st.status=r.data; else if(r.err!=="signin") st.statusErr=r;
   render();
 }
-function statCodes(){ return [...new Set(S.st.codes.split(/[\s,;]+/).map(s=>s.trim()).filter(Boolean))]; }
+function statCodes(){ const up=S.st.kind==="snl"; return [...new Set(S.st.codes.split(/[\s,;]+/).map(s=>up?s.trim().toUpperCase():s.trim()).filter(Boolean))]; }
 function statProblem(){
   const st=S.st, codes=statCodes(), y=new Date().getFullYear();
-  if(!codes.length) return `Type at least one NAIC ${st.kind==="group"?"group":"company"} code.`;
+  if(!codes.length) return st.kind==="snl" ? "Type at least one SNL group key, or find the SNL group by name." : `Type at least one NAIC ${st.kind==="group"?"group":"company"} code.`;
   if(codes.length>MAX_CODES) return `Compare at most ${MAX_CODES} codes at a time: one subject and ${MAX_CODES-1} peers.`;
-  if(codes.some(c=>!/^[0-9]{1,6}$/.test(c))) return "NAIC codes are numbers of up to 6 digits, like 90001. Separate them with commas.";
+  if(codes.some(c=>!kindCodeOk(st.kind, c))) return kindCodeBad(st.kind)+" Separate them with commas.";
   const a=/^\d{4}$/.test(st.fromYear)?+st.fromYear:0, b=/^\d{4}$/.test(st.toYear)?+st.toYear:0;
   if(!a || !b || a<1990 || b>y) return `Choose years between 1990 and ${y}.`;
   if(a>b) return "The first year is after the last year.";
@@ -3252,13 +3302,13 @@ function statEntities(res, field){
   const known=S.st.resNames||{};   // the names found by name when the figures were asked for fill the gaps
   return list.map(e=>blank(e.name) && !blank(known[e.code]) ? {...e, name:known[e.code]} : e);
 }
-const entLabel = e => blank(e.name) ? `NAIC ${e.code}` : `${e.name} (NAIC ${e.code})`;
+const entLabel = (e, kind) => blank(e.name) ? codeLabel(kind, e.code) : `${e.name} (${codeLabel(kind, e.code)})`;
 /* One block's table: for a "by year" field one row per company (the subject first, then peers); for a "by line"
    or "by state" field one row per line or state for the company chosen in the block. */
 function statBlock(res, field){
   const years=statYears(res), ents=statEntities(res, field), rows=Array.isArray(field.rows)?field.rows:[], dim=field.by==="line"?"line":field.by==="state"?"state":null;
   const find=(code, y, d)=>{ const r=rows.find(x=>String(x.code)===code && +x.year===y && (!dim || String(x[dim]??"")===d)); return r ? r.value : null; };
-  if(!dim) return {years, ents, dim, lines:ents.map((e,i)=>({label:entLabel(e), tag:ents.length>1?(i?"Peer":"Subject"):"", vals:years.map(y=>find(e.code,y))}))};
+  if(!dim) return {years, ents, dim, lines:ents.map((e,i)=>({label:entLabel(e, res.kind), tag:ents.length>1?(i?"Peer":"Subject"):"", vals:years.map(y=>find(e.code,y))}))};
   const chosen=ents.some(e=>e.code===S.st.ent[field.id]) ? S.st.ent[field.id] : (ents[0]?ents[0].code:"");
   const keys=[...new Set(rows.filter(r=>String(r.code)===chosen && !blank(r[dim])).map(r=>String(r[dim])))];
   const last=years[years.length-1];
@@ -3274,7 +3324,7 @@ function statExport(fieldId){
     if(!dim){ out.push([e.code, e.name, unit, ...years.map(y=>val(e.code,y))]); continue; }
     for(const k of [...new Set(rows.filter(r=>String(r.code)===e.code && !blank(r[dim])).map(r=>String(r[dim])))]) out.push([e.code, e.name, k, unit, ...years.map(y=>val(e.code,y,k))]);
   }
-  return {name:`snl-statutory-${String(field.id).replace(/[^\w-]+/g,"-")}-${TODAY()}`, sheet:field.label||field.id, cols:["NAIC code","Name", ...(dim?[dim==="line"?"Line of business":"State"]:[]), "Unit", ...years.map(String)], rows:out};
+  return {name:`snl-statutory-${String(field.id).replace(/[^\w-]+/g,"-")}-${TODAY()}`, sheet:field.label||field.id, cols:[res.kind==="snl"?"SNL group key":"NAIC code","Name", ...(dim?[dim==="line"?"Line of business":"State"]:[]), "Unit", ...years.map(String)], rows:out};
 }
 function statBlockHTML(res, field){
   const unit=field.unit==="pct"?"%":"$M";
@@ -3285,7 +3335,7 @@ function statBlockHTML(res, field){
   if(!blank(field.error)) return `<section class="blk statblk" data-field="${esc(field.id)}">${head()}<p class="err" role="alert">${esc(field.error)}</p></section>`;
   const b=statBlock(res, field);
   const exp=`<button class="btn sm" data-act="export" data-what="stat" data-field="${esc(field.id)}" data-fmt="csv">Export CSV</button><button class="btn sm" data-act="export" data-what="stat" data-field="${esc(field.id)}" data-fmt="xlsx">Export XLSX</button>`;
-  const pick=b.dim && b.ents.length>1 ? `<label class="inline t2" style="font-weight:bold">Company<select data-ent="${esc(field.id)}" style="width:auto;max-width:240px" aria-label="Company shown for ${esc(field.label||field.id)}">${b.ents.map(e=>`<option value="${esc(e.code)}" ${e.code===b.chosen?"selected":""}>${esc(entLabel(e))}</option>`).join("")}</select></label>` : "";
+  const pick=b.dim && b.ents.length>1 ? `<label class="inline t2" style="font-weight:bold">Company<select data-ent="${esc(field.id)}" style="width:auto;max-width:240px" aria-label="Company shown for ${esc(field.label||field.id)}">${b.ents.map(e=>`<option value="${esc(e.code)}" ${e.code===b.chosen?"selected":""}>${esc(entLabel(e, res.kind))}</option>`).join("")}</select></label>` : "";
   if(!b.lines.length || !(field.rows||[]).length) return `<section class="blk statblk" data-field="${esc(field.id)}">${head(pick)}<p class="t2">S&amp;P returned nothing for this figure, so it shows as n/d. That doesn't prove the figure is zero.</p></section>`;
   return `<section class="blk statblk" data-field="${esc(field.id)}">${head(pick+exp)}
     <div class="tbl-wrap"><table class="stat"><thead><tr><th>${b.dim==="line"?"Line of business":b.dim==="state"?"State":"Company"}</th>${b.years.map(y=>`<th class="num">${y}</th>`).join("")}</tr></thead>
@@ -3294,7 +3344,7 @@ function statBlockHTML(res, field){
 function statResultsHTML(){
   const st=S.st, res=st.res;
   if(st.busy && !res) return `<div class="banner" role="status"><span>Fetching statutory data from Snowflake… This can take a minute. After that the figures are saved for everyone until someone clicks Refresh.</span>${pbHTML("stat", {name:"Statutory query"})}</div>`;
-  if(!res) return st.err ? problemHTML(st.err, "Couldn't fetch the statutory data.", "stat-retry") : `<div class="empty" id="statEmpty"><p>Type the NAIC code of the company you want, then any peers, and choose the years. The first code is the subject; the rest sit beside it for comparison. Don't know a code? Find the company or group by name above.</p></div>`;
+  if(!res) return st.err ? problemHTML(st.err, "Couldn't fetch the statutory data.", "stat-retry") : `<div class="empty" id="statEmpty"><p>${st.kind==="snl"?"Type the SNL group key of the SNL group or sub-group you want, then any peers, and choose the years. Don't know a key? Find the SNL group by name above.":"Type the NAIC code of the company you want, then any peers, and choose the years. The first code is the subject; the rest sit beside it for comparison. Don't know a code? Find the company or group by name above."}</p></div>`;
   const fields=Array.isArray(res.fields)?res.fields:[], loaded=Array.isArray(res.loaded)?res.loaded:[];
   let h=`<h2 class="sec">Results</h2>`;
   if(st.busy && st.figs) h+=`<div class="banner" id="statCarry" role="status"><span><b>Getting the rest of the figures…</b> ${statFigsText(st.figs)} so far. The ones that came back are shown below and kept.</span>${pbHTML("stat", {name:"Statutory figures", done:st.figs.done, of:st.figs.of, say:statFigsText(st.figs)})}<button type="button" class="btn sm" id="statStop" data-act="stat-stop" title="Stops asking for the rest. The figures that came back stay.">Stop</button></div>`;
@@ -3382,6 +3432,7 @@ function suHelpHTML(){
       <li>With joins, write every column as <code>NAME.COLUMN</code>, where NAME is a view's <b>as</b>: the company, group and name columns, year, value, line, state and item.</li>
       <li><b>where</b> keeps only some rows: <code>equals</code>, <code>notEquals</code>, <code>in</code> (a list of up to 80), <code>isNull</code> (true or false), <code>month</code> (the month of a date column, 12 for year-end rows), or <code>startsWith</code> (text the value begins with). Write numbers in quotes, like <code>"140"</code>: they still match a number column.</li>
       <li>For group lookups: a join or a where entry with <code>"when": "group"</code> is used only when looking up by NAIC group code, and <code>"when": "company"</code> only by company code, so a company lookup never goes through a group's member list. <b>entity.groupName</b> is the group's name column. <b>distinct</b> (true) removes the repeated rows a member list brings; it can't be used with <b>sum</b>.</li>
+      <li id="suSnlHelp">For SNL groups and sub-groups (S&amp;P's own groupings): <b>entity.snl</b> is the column with the SNL group key and <b>entity.snlName</b> its name column. They can be on the figure's own view, when S&amp;P gives figures for the grouping itself (its consolidated figures), or on a membership view that maps each company to its SNL group or sub-group, joined with <code>"when": "snl"</code> (then its companies' figures come back, as for a NAIC group). If neither is in your Snowflake data yet, ask S&amp;P to add it, then map it here; nothing else changes. With <b>entity.snl</b> on a figure, every view with a group lookup offers "SNL group"; with <b>entity.snlName</b> too, SNL groups can be found by name. Joins, where entries and latest columns marked <code>"when": "snl"</code> are used only for SNL group lookups, as <code>"when": "group"</code> is for NAIC groups. Find the columns with List views and Columns containing (try KEY, SNL or GROUP).</li>
       <li><b>plus</b> adds up to 4 more columns of the same row to the value, such as two parts of paid-in capital; an empty one counts as zero. <b>stateStrip</b> takes text off the front of each state, so <code>"Reported:FL"</code> shows as FL.</li>
       <li><b>yearIsDate</b> takes the year from a date. <b>latest</b> keeps only the row with the highest value in that column, such as a sequence number, for each company and year. <b>sum</b> adds up rows that share everything else, such as many rows for one reinsurer.</li>
       <li><b>dpw_by_state_line</b> (direct premiums written by state and line together, for the Combination view's map): name both a <b>state</b> and a <b>line</b> column. Only that map asks for it, one year at a time.</li>
@@ -3422,7 +3473,7 @@ function setupHTML(){
   return `<section class="tcard" id="setup" aria-label="Field set-up">
     <div><h3>One-off set-up: tell the app where each figure lives in Snowflake</h3>
       <p class="t2">Do this once, after S&amp;P creates the Snowflake account. Only Corp Dev logins see this panel. Find the view and columns that hold each figure, then save them in the mapping below.</p></div>
-    ${fields.length?`<div class="counts" id="suFields"><b>Figures the app shows:</b>${fields.map(f=>`<span><code>${esc(f.id)}</code> ${esc(f.label)} ${f.mapped?"(mapped)":"(not mapped)"}</span>`).join("")}</div>`:""}${st.status&&st.status.companies?`<p class="t2" id="suCompanies"><code>companies</code> Company look-up, which finds the NAIC code of a company found by name without one: ${st.status.companies.mapped?"mapped":"not mapped (optional)"}.</p>`:""}
+    ${fields.length?`<div class="counts" id="suFields"><b>Figures the app shows:</b>${fields.map(f=>`<span><code>${esc(f.id)}</code> ${esc(f.label)} ${f.mapped?"(mapped)":"(not mapped)"}</span>`).join("")}</div>`:""}${st.status&&st.status.snl?`<p class="t2" id="suSnl"><code>entity.snl</code> SNL groups and sub-groups: ${st.status.snl.mapped?`mapped on ${plural(st.status.snl.fields,"figure","figures")}; ${st.status.snl.find?"found by name through <code>entity.snlName</code>":"not found by name until <code>entity.snlName</code> is mapped too"}`:"not mapped (optional). Map the SNL group key column (and its name column, entity.snlName) to look them up; if S&amp;P hasn't added them to your Snowflake data yet, ask S&amp;P first"}.</p>`:""}${st.status&&st.status.companies?`<p class="t2" id="suCompanies"><code>companies</code> Company look-up, which finds the NAIC code of a company found by name without one: ${st.status.companies.mapped?"mapped":"not mapped (optional)"}.</p>`:""}
     ${suProblemsHTML()}${suSchemaHTML()}
     <div class="f"><label for="su_like">1. Find the view <em>optional: part of a view name</em></label>
       <div class="toolbar"><div class="grow"><input type="text" id="su_like" data-bind="st.setup.like" value="${esc(su.like)}" autocomplete="off" spellcheck="false" placeholder="For example PREMIUM"></div>
@@ -3443,12 +3494,16 @@ function setupHTML(){
 /* The same company list as the Filings view (the resolve action). Looking up by company, a match adds its NAIC
    company code; looking up by group, the matches are gathered into their groups and a group adds its NAIC group
    code. Codes typed by hand work as before; the names found here are shown beside the codes and in the results. */
-function statFind(){ const st=S.st; if(!st.nf) st.nf={q:"", asked:"", matches:null, note:"", busy:false, err:"", names:{company:{}, group:{}}}; return st.nf; }
+function statFind(){ const st=S.st; if(!st.nf) st.nf={q:"", asked:"", matches:null, note:"", busy:false, err:"", names:{company:{}, group:{}, snl:{}}}; return st.nf; }
 const naicOk = c => /^[0-9]{1,6}$/.test(String(c??"").trim());
 async function statLookup(){
   const nf=statFind(), q=nf.q.trim();
+  if(S.st.kind==="snl"){
+    if(q.length<2 && !snlKeyOk(q)){ nf.matches=null; nf.err="Type at least 2 characters of an SNL group's name, or its SNL key."; render(); return; }
+    return snlLookup(nf, q.slice(0,60), ()=>S.st.nf===nf && nf.asked===q.slice(0,60));
+  }
   if(!q){ nf.matches=null; nf.err="Type part of a company or group name, or a NAIC code."; render(); return; }
-  nf.busy=true; nf.err=""; nf.note=""; nf.matches=null; nf.asked=q; nf.nl=null; render();
+  nf.busy=true; nf.err=""; nf.note=""; nf.matches=null; nf.asked=q; nf.nl=null; nf.src="list"; render();
   const r=await callFn("snl-filings",{action:"resolve", q});
   if(!S.session || S.st.nf!==nf) return;
   nf.busy=false;
@@ -3507,7 +3562,7 @@ function naicRowNote(fd, m, otherwise){
 /* Adds one code to the end of the list: the first code is the subject, the rest are peers. */
 function statAddCode(code, name){
   const st=S.st, codes=statCodes(); code=String(code??"").trim();
-  if(!naicOk(code)) return "bad";
+  if(!kindCodeOk(st.kind, code)) return "bad";
   if(codes.includes(code)) return "dup";
   if(codes.length>=MAX_CODES) return "full";
   st.codes=codes.concat(code).join(", "); st.formErr="";
@@ -3519,7 +3574,7 @@ function statAdd(code, name){
   const r=statAddCode(code, name);
   if(r==="dup") toast("That code is already in the list.");
   else if(r==="full") toast(STAT_FULL());
-  else if(r==="bad") toast("NAIC codes are numbers of up to 6 digits.");
+  else if(r==="bad") toast(kindCodeBad(S.st.kind));
   render();
 }
 /* Company matches with a NAIC company code, once each. */
@@ -3550,13 +3605,22 @@ function statNameOf(kind, code){ const n=S.st.nf&&S.st.nf.names[kind]; return n&
 function statNamedHTML(){
   const st=S.st, codes=statCodes();
   return codes.map((c,i)=>{ const name=statNameOf(st.kind, c), role=codes.length>1?(i?"peer":"subject"):"";
-    return `<span class="cchip"><span><b>${esc(name||`NAIC ${c}`)}</b>${name||role?` <span class="t2">${[name?`NAIC ${esc(c)}`:"", role].filter(Boolean).join(" · ")}</span>`:""}</span><button type="button" data-act="st-remove" data-code="${esc(c)}" aria-label="Remove ${esc(name||c)}">×</button></span>`; }).join("");
+    return `<span class="cchip"><span><b>${esc(name||codeLabel(st.kind, c))}</b>${name||role?` <span class="t2">${[name?esc(codeLabel(st.kind, c)):"", role].filter(Boolean).join(" · ")}</span>`:""}</span><button type="button" data-act="st-remove" data-code="${esc(c)}" aria-label="Remove ${esc(name||c)}">×</button></span>`; }).join("");
 }
 function statFinderHTML(){
   const st=S.st, nf=statFind(), group=st.kind==="group", codes=statCodes(), asked=nf.asked;
+  if(st.kind==="snl"){
+    if(!snlFindOn(st.status)) return `<div class="f" id="st_finder">${snlNoFindHTML("st_snlNoFind")}</div>`;
+    const btn=m=>codes.includes(String(m.key)) ? `<button type="button" class="btn sm" disabled>Added</button>` : `<button type="button" class="btn sm" data-act="st-add" data-code="${esc(m.key)}" data-name="${esc(m.name||"")}">Add</button>`;
+    return `<div class="f" id="st_finder"><label for="st_find">Find by name <em>${findWhat("snl")}</em></label>
+    <div class="toolbar"><div class="grow"><input type="text" id="st_find" data-bind="st.nf.q" value="${esc(nf.q)}" autocomplete="off" spellcheck="false" maxlength="60" placeholder="For example Calloway"></div>
+      <button type="button" class="btn" data-act="st-find" ${nf.busy?"disabled":""}>Find</button></div>
+    ${nf.err?`<p class="err" id="st_findErr" role="alert">${esc(nf.err)}</p>`:""}${snlFoundHTML(nf, "st", btn)}</div>`;
+  }
   const calm=t=>`<div class="info" id="st_findNote" role="status"><span>${t}</span></div>`;
   let found="";
   if(nf.busy) found=`<p class="t2" id="st_finding" role="status">Looking for matches…${pbHTML("find-stat", {name:"Looking up companies", small:true})}</p>`;
+  else if(nf.src==="snl") found="";
   else if(nf.matches!==null && !nf.matches.length) found=calm(`No company in the app's company list matches "${esc(asked)}". Try a shorter part of the name, or type the NAIC ${group?"group":"company"} code in the box above.`);
   else if(nf.matches!==null && group){
     const groups=statGroups(nf.matches), loose=nf.matches.length-groups.reduce((a,g)=>a+g.n,0);
@@ -3584,6 +3648,7 @@ function statFinderHTML(){
 }
 function renderStatutory(){
   const st=S.st, s=st.status;
+  if(st.kind==="snl" && s && !snlOn(s)) st.kind="company";   // the mapping no longer has an SNL group column
   const head=`<div><h2 class="action-title">Statutory financials by NAIC company or group</h2>
     <p class="sub">Premiums written by line and by state, policyholder surplus, and loss, loss and LAE, expense and combined ratios over five years, with peers alongside. The loss and LAE ratio plus the expense ratio is the combined ratio.</p></div>`;
   if(!s) return head + (st.statusErr ? problemHTML(st.statusErr, "Couldn't check the statutory data.", "stat-status-retry") : `<div class="banner" role="status"><span>Checking whether statutory data is set up…</span></div>`);
@@ -3594,9 +3659,9 @@ function renderStatutory(){
   const setupBtn = isCorpDev() ? `<button type="button" class="btn sm ghost" data-act="su-toggle" aria-expanded="${st.setup.open}">${st.setup.open?"Hide field set-up":"Field set-up"}</button>` : "";
   if(!s.mapped) return head+`<div class="info" id="statUnmapped" role="status"><span>${blank(s.message)?"<b>Snowflake is connected, but the statutory fields aren't mapped yet.</b>":esc(s.message)}${isCorpDev()?"":" Ask Corp Dev to finish the set-up."}</span>${isCorpDev()&&!st.setup.open?`<button class="btn sm" data-act="su-toggle">Start the set-up</button>`:""}</div>${isCorpDev()&&st.setup.open?setupHTML():""}`;
   return head+`<form class="tcard" id="statForm" novalidate aria-label="Statutory search">
-      <div class="f"><span>Look up by</span><div class="seg"><button type="button" class="btn sm" data-act="stat-kind" data-k="company" aria-pressed="${st.kind==="company"}">NAIC company code</button><button type="button" class="btn sm" data-act="stat-kind" data-k="group" aria-pressed="${st.kind==="group"}">NAIC group code</button></div></div>
+      <div class="f"><span>Look up by</span><div class="seg"><button type="button" class="btn sm" data-act="stat-kind" data-k="company" aria-pressed="${st.kind==="company"}">NAIC company code</button><button type="button" class="btn sm" data-act="stat-kind" data-k="group" aria-pressed="${st.kind==="group"}">NAIC group code</button>${snlKindBtn(s, st.kind, "stat-kind")}</div>${snlOn(s)?(st.kind==="snl"?`<p class="t2" id="st_snlWhat" style="margin:4px 0 0">SNL groups and sub-groups are S&amp;P's own groupings. Where S&amp;P has figures for the grouping itself, they are S&amp;P's consolidated figures, with pooling between its companies taken out, so they aren't the sum of the companies; otherwise each member company's figures are shown.</p>`:""):snlSetupHTML("st_snlSetup")}</div>
       <div class="fgrid three" style="align-items:end">
-        <label class="f"><span>NAIC ${st.kind==="group"?"group":"company"} codes <em>the subject first, then up to ${MAX_CODES-1} peers; separate with commas</em></span><input type="text" id="st_codes" data-bind="st.codes" value="${esc(st.codes)}" autocomplete="off" spellcheck="false" inputmode="numeric" placeholder="For example 90001, 90107"></label>
+        <label class="f"><span>${st.kind==="snl"?"SNL group keys":`NAIC ${st.kind==="group"?"group":"company"} codes`} <em>the subject first, then up to ${MAX_CODES-1} peers; separate with commas</em></span><input type="text" id="st_codes" data-bind="st.codes" value="${esc(st.codes)}" autocomplete="off" spellcheck="false" inputmode="${st.kind==="snl"?"text":"numeric"}" placeholder="${st.kind==="snl"?"For example GP4012345, GP4012399":"For example 90001, 90107"}"></label>
         <label class="f">First year<input type="number" id="st_from" data-bind="st.fromYear" value="${esc(st.fromYear)}" min="1990" max="${new Date().getFullYear()}" step="1"></label>
         <label class="f">Last year<input type="number" id="st_to" data-bind="st.toYear" value="${esc(st.toYear)}" min="1990" max="${new Date().getFullYear()}" step="1"></label>
       </div>
@@ -3633,7 +3698,7 @@ const pfHasData = f => !!f && Array.isArray(f.years) && f.years.length>0;
 const pfHasTemplate = () => true;   // there is always a template to build on: at worst the built-in plain one (see tplLevel)
 // Claude drafts when it is set up, the reader hasn't switched it off, today's limit isn't reached, and it isn't the sample
 const pfDraftWanted = () => pfClaude() && S.pf.draft!==false && !chatAtLimit(S.chatUse) && !!S.pf.res && !S.pf.res.facts.sample;
-const pfEntLabel = (kind, code) => `NAIC ${kind==="group"?"group":"company"} ${code}`;
+const pfEntLabel = (kind, code) => kind==="snl" ? `SNL group ${code}` : `NAIC ${kind==="group"?"group":"company"} ${code}`;
 function pfName(f){ const e=f&&f.entity||{}; return !blank(e.name) ? String(e.name) : S.pf.asked&&!blank(S.pf.asked.name) ? S.pf.asked.name : pfEntLabel(e.kind, e.code); }
 function pfYears(f){ const y=(f.years||[]).filter(isNum).map(Number); return !y.length ? "n/d" : y.length===1 ? String(y[0]) : `${Math.min(...y)} to ${Math.max(...y)}`; }
 
@@ -3902,8 +3967,12 @@ document.addEventListener("change", e=>{
 /* ----- choosing the company or group: a small picker over the same company list the Statutory view uses ----- */
 async function pfLookup(){
   const pf=S.pf, fd=pf.find, q=fd.q.trim();
+  if(pf.kind==="snl"){
+    if(q.length<2 && !snlKeyOk(q)){ fd.matches=null; fd.err="Type at least 2 characters of an SNL group's name, or its SNL key."; render(); return; }
+    return snlLookup(fd, q.slice(0,60), ()=>S.pf===pf && pf.find===fd && fd.asked===q.slice(0,60));
+  }
   if(!q){ fd.matches=null; fd.err="Type part of a company or group name."; render(); return; }
-  fd.busy=true; fd.err=""; fd.matches=null; fd.asked=q; fd.nl=null; render();
+  fd.busy=true; fd.err=""; fd.matches=null; fd.asked=q; fd.nl=null; fd.src="list"; render();
   const r=await callFn("snl-filings",{action:"resolve", q});
   if(!S.session || S.pf!==pf || fd.asked!==q) return;
   fd.busy=false;
@@ -3913,7 +3982,7 @@ async function pfLookup(){
   if(r.data && pfCodesOn()) naicFill(fd, ()=>S.pf===pf && pf.find===fd && fd.asked===q);
 }
 function pfChoose(code, name){
-  const pf=S.pf; if(!naicOk(code)) return;
+  const pf=S.pf; if(!kindCodeOk(pf.kind, code)) return;
   pf.code=String(code).trim(); pf.name=blank(name)?"":String(name); pf.formErr=""; pf.find.matches=null; render();
   document.getElementById("pf_get")?.focus();
 }
@@ -3923,13 +3992,22 @@ document.addEventListener("input", e=>{   // a code typed by hand is no longer t
 });
 function pfChosenHTML(){
   const pf=S.pf, code=pf.code.trim();
-  if(!naicOk(code)) return "";
+  if(!kindCodeOk(pf.kind, code)) return "";
   return `Chosen: <b>${esc(pf.name||pfEntLabel(pf.kind, code))}</b>${pf.name?` <span class="t2">${esc(pfEntLabel(pf.kind, code))}</span>`:""}`;
 }
 function pfFinderHTML(){
   const pf=S.pf, fd=pf.find, group=pf.kind==="group";
+  if(pf.kind==="snl"){
+    if(!snlFindOn(pf.status&&pf.status.statutory)) return `<div class="f">${snlNoFindHTML("pf_snlNoFind")}</div>`;
+    const btn=m=>`<button type="button" class="btn sm" data-act="pf-choose" data-code="${esc(m.key)}" data-name="${esc(m.name||"")}">Choose</button>`;
+    return `<div class="f"><label for="pf_find">Find by name <em>${findWhat("snl")}</em></label>
+    <div class="toolbar"><div class="grow"><input type="text" id="pf_find" data-bind="pf.find.q" value="${esc(fd.q)}" autocomplete="off" spellcheck="false" maxlength="60" placeholder="For example Calloway"></div>
+      <button type="button" class="btn" data-act="pf-find" ${fd.busy?"disabled":""}>Find</button></div>
+    ${fd.err?`<p class="err" id="pf_findErr" role="alert">${esc(fd.err)}</p>`:""}${snlFoundHTML(fd, "pf", btn)}</div>`;
+  }
   let found="";
   if(fd.busy) found=`<p class="t2" role="status">Looking for matches…${pbHTML("find-pf", {name:"Looking up companies", small:true})}</p>`;
+  else if(fd.src==="snl") found="";
   else if(fd.matches!==null && !fd.matches.length) found=`<div class="info" id="pf_noMatch" role="status"><span>No company in the app's company list matches "${esc(fd.asked)}". Try a shorter part of the name, or type the NAIC code above.</span></div>`;
   else if(fd.matches!==null && group){
     const gs=statGroups(fd.matches).filter(g=>naicOk(g.code));
@@ -3953,10 +4031,10 @@ function pfReset(pf){ pf.res=null; pf.err=null; pf.plan=null; pf.libsErr=""; pf.
    the figures of the profile on screen. */
 async function pfFacts(carryOn){
   const pf=S.pf; if(pf.busy) return;
-  let code=pf.code.trim(), kind=pf.kind;
+  let code=pf.kind==="snl"?pf.code.trim().toUpperCase():pf.code.trim(), kind=pf.kind;
   const keep=carryOn && pf.asked && pf.res ? pf.res : null;
   if(carryOn){ if(!keep) return; ({kind, code}=pf.asked); }
-  else if(!naicOk(code)){ pf.formErr = code ? "NAIC codes are numbers of up to 6 digits, like 90001." : `Choose a ${kind}: find it by name, or type its NAIC ${kind} code.`; render(); return; }
+  else if(!kindCodeOk(kind, code)){ pf.formErr = code ? kindCodeBad(kind) : kind==="snl" ? "Choose an SNL group: find it by name, or type its SNL group key." : `Choose a ${kind}: find it by name, or type its NAIC ${kind} code.`; render(); return; }
   const ctl=bsControl();
   pf.formErr=""; pfReset(pf); pf.busy="facts"; pf.ctl=ctl; pf.figs=keep&&keep.stalled?keep.stalled.figs:null; pbStart("pf-facts"); if(!carryOn) pf.asked={kind, code, name:pf.name}; render();
   // each call that leaves figures to come also shows what has arrived so far (pfSoFarHTML), section by section
@@ -4043,7 +4121,7 @@ function pfScreen(){
   if(!f || f.sample || !pfHasData(f) || !pfLive()) return null;
   const e=f.entity||{}, ys=f.years.filter(isNum).map(Number);
   if(!naicOk(e.code) || !ys.length) return null;
-  return {view:"statutory", query:{kind:e.kind==="group"?"group":"company", codes:[String(e.code)], fromYear:Math.min(...ys), toYear:Math.max(...ys)}, companies:blank(e.name)?[]:[String(e.name)]};
+  return {view:"statutory", query:{kind:e.kind==="group"||e.kind==="snl"?e.kind:"company", codes:[String(e.code)], fromYear:Math.min(...ys), toYear:Math.max(...ys)}, companies:blank(e.name)?[]:[String(e.name)]};
 }
 
 /* ----- drawing the view ----- */
@@ -4359,10 +4437,11 @@ function renderProfile(){
   else if(!st||!st.configured) h+=`<div class="info" id="pfOff" role="status"><span><b>Statutory data isn't set up yet,</b> so profiles of real companies can't be built. It needs a Snowflake reader account from S&amp;P. Until then, build a sample profile below to check how your template comes out.</span></div>`;
   else if(!st.mapped) h+=`<div class="info" id="pfOff" role="status"><span><b>Snowflake is connected, but the statutory fields aren't mapped yet,</b> so profiles can't be built. ${isCorpDev()?`Map them in the field set-up on the <a href="#statutory">Statutory view</a>.`:"Ask Corp Dev to finish the set-up."} You can build a sample profile below meanwhile.</span></div>`;
   else {
-    const group=pf.kind==="group";
+    if(pf.kind==="snl" && !snlOn(st)) pf.kind="company";   // the mapping no longer has an SNL group column
+    const group=pf.kind==="group", snl=pf.kind==="snl";
     h+=`<form class="tcard" id="pfForm" novalidate aria-label="Choose a company or group">
-      <div class="f"><span>Profile a</span><div class="seg"><button type="button" class="btn sm" data-act="pf-kind" data-k="company" aria-pressed="${!group}">Company</button><button type="button" class="btn sm" data-act="pf-kind" data-k="group" aria-pressed="${group}">Group</button></div></div>
-      <div class="fgrid"><label class="f"><span>NAIC ${group?"group":"company"} code <em>one ${group?"group":"company"} per profile</em></span><input type="text" id="pf_code" data-bind="pf.code" value="${esc(pf.code)}" autocomplete="off" spellcheck="false" inputmode="numeric" placeholder="For example ${group?"9001":"90001"}"></label>
+      <div class="f"><span>Profile a</span><div class="seg"><button type="button" class="btn sm" data-act="pf-kind" data-k="company" aria-pressed="${pf.kind==="company"}">Company</button><button type="button" class="btn sm" data-act="pf-kind" data-k="group" aria-pressed="${group}">Group</button>${snlKindBtn(st, pf.kind, "pf-kind")}</div>${snlOn(st)?(snl?`<p class="t2" id="pf_snlWhat" style="margin:4px 0 0">Where S&amp;P has figures for the SNL group or sub-group itself, they are S&amp;P's consolidated figures, not the sum of its companies; otherwise its companies' figures are used. Its filings aren't part of the profile: they are searched by company.</p>`:""):snlSetupHTML("pf_snlSetup")}</div>
+      <div class="fgrid"><label class="f"><span>${snl?"SNL group key <em>one SNL group or sub-group per profile</em>":`NAIC ${group?"group":"company"} code <em>one ${group?"group":"company"} per profile</em>`}</span><input type="text" id="pf_code" data-bind="pf.code" value="${esc(pf.code)}" autocomplete="off" spellcheck="false" inputmode="${snl?"text":"numeric"}" placeholder="For example ${snl?"GP4012345":group?"9001":"90001"}"></label>
         <div class="f"><span class="pfsp" aria-hidden="true">&nbsp;</span><div class="pfchosen" id="pf_chosen">${pfChosenHTML()}</div></div></div>
       ${pfFinderHTML()}
       ${pf.formErr?`<p class="err" id="pfFormErr" role="alert">${esc(pf.formErr)}</p>`:""}
@@ -7982,9 +8061,9 @@ const cbTab = () => { const a=document.querySelector('nav.tabs a[data-view="comb
 /* ----- the saved base ----- */
 function cbCleanBase(d){
   if(!d || typeof d!=="object") return null;
-  const kind=d.kind==="group"?"group":d.kind==="company"?"company":null, codes=Array.isArray(d.codes)?[...new Set(d.codes.map(c=>String(c??"").trim()))]:[];
+  const kind=d.kind==="group"||d.kind==="snl"||d.kind==="company"?d.kind:null, codes=Array.isArray(d.codes)?[...new Set(d.codes.map(c=>String(c??"").trim()))]:[];
   const label=String(d.label??"").replace(/\s+/g," ").trim().slice(0,CB_MAX_LABEL);
-  if(!kind || !codes.length || codes.some(c=>!naicOk(c)) || (kind==="group"?codes.length!==1:codes.length>MAX_CODES) || !label) return null;
+  if(!kind || !codes.length || codes.some(c=>!kindCodeOk(kind, c)) || (kind!=="company"?codes.length!==1:codes.length>MAX_CODES) || !label) return null;
   return {kind, codes, label};
 }
 async function cbLoadBase(){
@@ -8004,9 +8083,16 @@ function enterCombination(){
   if(!S.cb.base.loaded && !S.cb.base.loading) cbLoadBase();
 }
 /* ----- choosing codes: the base's (when it is set or changed) and the target's ----- */
-const cbCodes = pk => [...new Set(String(pk.codes||"").split(/[\s,;]+/).map(s=>s.trim()).filter(Boolean))];
+const cbCodes = pk => [...new Set(String(pk.codes||"").split(/[\s,;]+/).map(s=>pk.kind==="snl"?s.trim().toUpperCase():s.trim()).filter(Boolean))];
 function cbPickProblem(pk, who){
   const codes=cbCodes(pk), group=pk.kind==="group";
+  if(pk.kind==="snl"){
+    if(!snlOn(S.st.status)) return SNL_SETUP_CD;
+    if(!codes.length) return `Type the ${who}'s SNL group key, or find it by name.`;
+    if(codes.some(c=>!snlKeyOk(c))) return kindCodeBad("snl");
+    if(codes.length>1) return "An SNL group look-up takes one SNL group key.";
+    return "";
+  }
   if(!codes.length) return `Type the ${who}'s NAIC ${group?"group code":"company code"}, or find it by name.`;
   if(codes.some(c=>!naicOk(c))) return "NAIC codes are numbers of up to 6 digits, like 90001. Separate them with commas.";
   if(group && codes.length>1) return "A group look-up takes one NAIC group code.";
@@ -8017,13 +8103,13 @@ const cbPickOf = which => which==="base" ? S.cb.edit : S.cb.target;
 function cbPickLabel(pk){
   const codes=cbCodes(pk), names=codes.map(c=>pk.names[c]).filter(n=>!blank(n));
   if(names.length===codes.length && names.length) return names.join(" + ");
-  return pk.kind==="group" ? `NAIC group ${codes.join(", ")}` : `NAIC ${codes.join(", ")}`;
+  return `${kindWords(pk.kind)} ${codes.join(", ")}`;
 }
 function cbAdd(which, code, name){
   const pk=cbPickOf(which); if(!pk) return;
-  code=String(code??"").trim(); if(!naicOk(code)) return;
+  code=String(code??"").trim(); if(!kindCodeOk(pk.kind, code)) return;
   const codes=cbCodes(pk);
-  if(pk.kind==="group") pk.codes=code;   // a group look-up is one group
+  if(pk.kind!=="company") pk.codes=code;   // a group (or SNL group) look-up is one group
   else if(codes.includes(code)){ toast("That code is already in the list."); return; }
   else if(codes.length>=MAX_CODES){ toast(`At most ${MAX_CODES} NAIC company codes. Remove one to add another.`); return; }
   else pk.codes=codes.concat(code).join(", ");
@@ -8034,8 +8120,12 @@ function cbAdd(which, code, name){
 async function cbLookup(which){
   const pk=cbPickOf(which); if(!pk) return;
   const fd=pk.find, q=String(fd.q||"").trim();
+  if(pk.kind==="snl"){
+    if(q.length<2 && !snlKeyOk(q)){ fd.matches=null; fd.err="Type at least 2 characters of an SNL group's name, or its SNL key."; render(); return; }
+    return snlLookup(fd, q.slice(0,60), ()=>cbPickOf(which)===pk && pk.find===fd && fd.asked===q.slice(0,60));   // the name typed, nothing else
+  }
   if(!q){ fd.matches=null; fd.err="Type part of a company or group name, or a NAIC code."; render(); return; }
-  fd.busy=true; fd.err=""; fd.note=""; fd.matches=null; fd.asked=q; fd.nl=null; render();
+  fd.busy=true; fd.err=""; fd.note=""; fd.matches=null; fd.asked=q; fd.nl=null; fd.src="list"; render();
   const r=await callFn("snl-filings",{action:"resolve", q});   // the name typed, nothing else: the same look-up as the Statutory view's
   if(!S.session || cbPickOf(which)!==pk || pk.find!==fd) return;
   fd.busy=false;
@@ -8045,10 +8135,14 @@ async function cbLookup(which){
   if(r.data && statCodesOn()) naicFill(fd, ()=>cbPickOf(which)===pk && pk.find===fd && fd.asked===q);
 }
 function cbPickHTML(which){
-  const pk=cbPickOf(which), fd=pk.find, group=pk.kind==="group", codes=cbCodes(pk), idp=`cb_${which}`;
+  const pk=cbPickOf(which), fd=pk.find, group=pk.kind==="group", codes=cbCodes(pk), idp=`cb_${which}`, ss=S.st.status;
+  if(pk.kind==="snl" && ss && !snlOn(ss)){ pk.kind="company"; pk.codes=""; fd.matches=null; }   // the mapping no longer has an SNL group column
+  const snl=pk.kind==="snl";
   const calm=t=>`<div class="info" id="${idp}_findNote" role="status"><span>${t}</span></div>`;
   let found="";
-  if(fd.busy) found=`<p class="t2" id="${idp}_finding" role="status">Looking for matches…${pbHTML("find-"+idp, {name:"Looking up companies", small:true})}</p>`;
+  if(snl) found=snlFindOn(ss) ? snlFoundHTML(fd, idp, m=>codes.includes(String(m.key)) ? `<button type="button" class="btn sm" disabled>Chosen</button>` : `<button type="button" class="btn sm" data-act="cb-add" data-w="${which}" data-code="${esc(m.key)}" data-name="${esc(m.name||"")}">Choose</button>`) : "";
+  else if(fd.src==="snl") found="";
+  else if(fd.busy) found=`<p class="t2" id="${idp}_finding" role="status">Looking for matches…${pbHTML("find-"+idp, {name:"Looking up companies", small:true})}</p>`;
   else if(fd.matches!==null && !fd.matches.length) found=calm(`No company in the app's company list matches "${esc(fd.asked)}". Try a shorter part of the name, or type the NAIC ${group?"group":"company"} code.`);
   else if(fd.matches!==null && group){
     const groups=statGroups(fd.matches);
@@ -8065,14 +8159,15 @@ function cbPickHTML(which){
         : on ? `<button type="button" class="btn sm" disabled>Added</button>` : `<button type="button" class="btn sm" data-act="cb-add" data-w="${which}" data-code="${esc(code)}" data-name="${esc(m.companyName)}">Add</button>`;
       return `<li><div><div class="t1">${esc(m.companyName||"n/d")}</div>${meta?`<div class="t2">${esc(meta)}</div>`:""}</div><span class="inline">${act}</span></li>`; }).join("")}</ul>`;
   }
-  const chips=codes.map(c=>{ const n=pk.names[c]; return `<span class="cchip"><span><b>${esc(n||(group?`NAIC group ${c}`:`NAIC ${c}`))}</b>${n?` <span class="t2">${group?"NAIC group":"NAIC"} ${esc(c)}</span>`:""}</span><button type="button" data-act="cb-remove" data-w="${which}" data-code="${esc(c)}" aria-label="Remove ${esc(n||c)}">×</button></span>`; }).join("");
-  return `<div class="f"><span>Look up by</span><div class="seg"><button type="button" class="btn sm" data-act="cb-kind" data-w="${which}" data-k="company" aria-pressed="${!group}">NAIC company codes</button><button type="button" class="btn sm" data-act="cb-kind" data-w="${which}" data-k="group" aria-pressed="${group}">NAIC group code</button></div></div>
-    <label class="f"><span>${group?"NAIC group code <em>one group</em>":`NAIC company codes <em>up to ${MAX_CODES}, separated with commas; their figures are added up</em>`}</span><input type="text" id="${idp}_codes" data-bind="cb.${which==="base"?"edit":"target"}.codes" value="${esc(pk.codes)}" autocomplete="off" spellcheck="false" inputmode="numeric" placeholder="${group?"For example 4410":"For example 90107"}"></label>
-    <div class="chips" id="${idp}_named" aria-label="Chosen codes">${chips}</div>
-    <div class="f"><label for="${idp}_find">Find by name <em>part of a company or group name, or a NAIC code</em></label>
-      <div class="toolbar"><div class="grow"><input type="text" id="${idp}_find" data-bind="cb.${which==="base"?"edit":"target"}.find.q" value="${esc(fd.q)}" autocomplete="off" spellcheck="false" placeholder="For example Tarrow"></div>
+  const chips=codes.map(c=>{ const n=pk.names[c]; return `<span class="cchip"><span><b>${esc(n||kindLabel(pk.kind, c))}</b>${n?` <span class="t2">${kindWords(pk.kind)} ${esc(c)}</span>`:""}</span><button type="button" data-act="cb-remove" data-w="${which}" data-code="${esc(c)}" aria-label="Remove ${esc(n||c)}">×</button></span>`; }).join("");
+  const finder = snl && !snlFindOn(ss) ? `<div class="f">${snlNoFindHTML(idp+"_snlNoFind")}</div>` : `<div class="f"><label for="${idp}_find">Find by name <em>${snl?findWhat("snl"):"part of a company or group name, or a NAIC code"}</em></label>
+      <div class="toolbar"><div class="grow"><input type="text" id="${idp}_find" data-bind="cb.${which==="base"?"edit":"target"}.find.q" value="${esc(fd.q)}" autocomplete="off" spellcheck="false"${snl?` maxlength="60"`:""} placeholder="For example Tarrow"></div>
         <button type="button" class="btn" data-act="cb-find" data-w="${which}" ${fd.busy?"disabled":""}>Find</button></div>
-      ${fd.err?`<p class="err" id="${idp}_findErr" role="alert">${esc(fd.err)}</p>`:""}${found}${fd.matches&&fd.matches.length&&!fd.busy?naicNoteHTML(fd,idp):""}</div>`;
+      ${fd.err?`<p class="err" id="${idp}_findErr" role="alert">${esc(fd.err)}</p>`:""}${found}${!snl&&fd.matches&&fd.matches.length&&!fd.busy?naicNoteHTML(fd,idp):""}</div>`;
+  return `<div class="f"><span>Look up by</span><div class="seg"><button type="button" class="btn sm" data-act="cb-kind" data-w="${which}" data-k="company" aria-pressed="${pk.kind==="company"}">NAIC company codes</button><button type="button" class="btn sm" data-act="cb-kind" data-w="${which}" data-k="group" aria-pressed="${group}">NAIC group code</button>${snlKindBtn(ss, pk.kind, "cb-kind", ` data-w="${which}"`)}</div>${!ss||snlOn(ss)?(snl?`<p class="t2" id="${idp}_snlWhat" style="margin:4px 0 0">Where S&amp;P has figures for the SNL group or sub-group itself, they are S&amp;P's consolidated figures, with pooling between its companies taken out, so they aren't the sum of its companies; otherwise its companies' figures are added up.</p>`:""):snlSetupHTML(idp+"_snlSetup")}</div>
+    <label class="f"><span>${snl?"SNL group key <em>one SNL group or sub-group</em>":group?"NAIC group code <em>one group</em>":`NAIC company codes <em>up to ${MAX_CODES}, separated with commas; their figures are added up</em>`}</span><input type="text" id="${idp}_codes" data-bind="cb.${which==="base"?"edit":"target"}.codes" value="${esc(pk.codes)}" autocomplete="off" spellcheck="false" inputmode="${snl?"text":"numeric"}" placeholder="${snl?"For example GP4012345":group?"For example 4410":"For example 90107"}"></label>
+    <div class="chips" id="${idp}_named" aria-label="Chosen codes">${chips}</div>
+    ${finder}`;
 }
 function cbEditStart(){
   const d=S.cb.base.doc, pk=cbPick();
@@ -8423,7 +8518,7 @@ function cbResultsHTML(){
   const cb=S.cb, run=cb.run; if(!run) return "";
   const B=cbBaseName();
   let h=`<h2 class="sec">${esc(B)} with the target</h2>`;
-  h+=`<p class="t2" id="cbWho"><b>${esc(B)}:</b> ${esc(run.base.label)} (${run.base.kind==="group"?"NAIC group":"NAIC"} ${esc(run.base.codes.join(", "))}). <b>Target:</b> ${esc(run.target.label)} (${run.target.kind==="group"?"NAIC group":"NAIC"} ${esc(run.target.codes.join(", "))}).</p>`;
+  h+=`<p class="t2" id="cbWho"><b>${esc(B)}:</b> ${esc(run.base.label)} (${kindWords(run.base.kind)} ${esc(run.base.codes.join(", "))}). <b>Target:</b> ${esc(run.target.label)} (${kindWords(run.target.kind)} ${esc(run.target.codes.join(", "))}).</p>`;
   h+=cbSideStatusHTML("base")+cbSideStatusHTML("target");
   const fs=[run.base, run.target].filter(sd=>sd.res&&sd.res.fromStore&&!sd.busy);
   if(fs.length && !run.base.busy && !run.target.busy) h+=`<div class="info" id="cbFromStore" role="status"><span>${fs.map(sd=>`${esc(sd===run.base?B:"The target")}'s figures are from the last fetch on ${fmtAt(sd.res.fetchedAt)}.`).join(" ")}</span><button type="button" class="btn sm" data-act="cb-refresh">Refresh both</button></div>`;
@@ -8463,7 +8558,7 @@ function cbBaseHTML(){
   if(b.loading && !b.loaded) return `<div class="banner" id="cbBaseLoading" role="status"><span>Checking which company is the base…</span></div>`;
   if(b.err) return `<div class="banner" id="cbBaseErr" role="alert"><span>${esc(b.err)}</span><button type="button" class="btn sm" data-act="cb-base-retry">Try again</button></div>`;
   if(!d) return `<div class="info" id="cbBaseNone" role="status"><span><b>Set the base company first.</b> ${b.bad?"The saved base can't be read, so set it again. ":""}Choose ${ORG?`${esc(ORG)}'s`:"your company's"} NAIC group code, or up to ${MAX_CODES} NAIC company codes, and give it a name. It is saved once for the team, and every combination starts from it.</span><button type="button" class="btn sm primary" id="cbSet" data-act="cb-edit">Set the base company</button></div>`;
-  return `<section class="tcard cbbase" id="cbBase"><div><div class="kicker">${esc(B)}, the base</div><div class="t1" id="cbBaseLabel">${esc(d.label)}</div><div class="t2">${d.kind==="group"?"NAIC group":"NAIC company codes"} ${esc(d.codes.join(", "))}. Saved for the team.</div></div><button type="button" class="btn sm" id="cbChange" data-act="cb-edit">Change the base</button></section>`;
+  return `<section class="tcard cbbase" id="cbBase"><div><div class="kicker">${esc(B)}, the base</div><div class="t1" id="cbBaseLabel">${esc(d.label)}</div><div class="t2">${d.kind==="snl"?"SNL group key":d.kind==="group"?"NAIC group":"NAIC company codes"} ${esc(d.codes.join(", "))}. Saved for the team.</div></div><button type="button" class="btn sm" id="cbChange" data-act="cb-edit">Change the base</button></section>`;
 }
 function renderCombination(){
   const B=cbBaseName();
@@ -8492,7 +8587,7 @@ function cbExport(tbl){
   if(tbl==="map") return cbmExport();   // the state map's table, as filtered
   if(tbl==="pie") return cbpExport();   // the line pies' lines, all states or the pinned state
   const run=S.cb.run, m=cbModel(); if(!run || !m || !m.years.length) return null;
-  const B=cbBaseName(), name=`snl-combination-${tbl}-${TODAY()}`, note=[["Note", CB_WHAT], ["Base", `${B}: ${run.base.label} (${run.base.kind==="group"?"NAIC group":"NAIC"} ${run.base.codes.join(", ")})`], ["Target", `${run.target.label} (${run.target.kind==="group"?"NAIC group":"NAIC"} ${run.target.codes.join(", ")})`]];
+  const B=cbBaseName(), name=`snl-combination-${tbl}-${TODAY()}`, note=[["Note", CB_WHAT], ["Base", `${B}: ${run.base.label} (${kindWords(run.base.kind)} ${run.base.codes.join(", ")})`], ["Target", `${run.target.label} (${kindWords(run.target.kind)} ${run.target.codes.join(", ")})`]];
   const raw=(x, unit)=>!x ? "n/d" : x.never ? "Not combined" : x.why ? `n/d (${x.why})` : unit==="usd" ? Math.round(x.v) : Math.round(x.v*10000)/10000;
   if(tbl==="years"){
     const how=r=>r.kind==="sum"?"Added":r.kind==="never"?"Not combined: "+r.note:r.id==="combined_ratio"?"Derived: weighted loss and LAE ratio plus weighted expense ratio":CB_WEIGHTED.some(x=>x[0]===r.id)?`Derived: weighted by ${CB_WORDS[CB_WEIGHTED.find(x=>x[0]===r.id)[2]]}`:"Derived: from the added dollars";
@@ -8528,7 +8623,7 @@ document.addEventListener("click", e=>{
     case "cb-cancel": cb.edit=null; cb.saveErr=""; render(); break;
     case "cb-save": cbSaveBase(); break;
     case "cb-base-retry": cbLoadBase(); break;
-    case "cb-kind": { const pk=cbPickOf(w); if(!pk) break; const k=t.dataset.k==="group"?"group":"company"; if(pk.kind!==k){ pk.kind=k; pk.codes=""; pk.find.matches=null; } render(); break; }
+    case "cb-kind": { const pk=cbPickOf(w); if(!pk) break; const k=t.dataset.k==="group"||t.dataset.k==="snl"?t.dataset.k:"company"; if(pk.kind!==k){ pk.kind=k; pk.codes=""; pk.find.matches=null; pk.find.err=""; } render(); break; }
     case "cb-find": cbLookup(w); break;
     case "cb-add": cbAdd(w, t.dataset.code, t.dataset.name); break;
     case "cb-remove": { const pk=cbPickOf(w); if(!pk) break; pk.codes=cbCodes(pk).filter(c=>c!==t.dataset.code).join(", "); render(); document.getElementById(`cb_${w}_codes`)?.focus(); break; }
@@ -8583,7 +8678,7 @@ function cbmSlRows(sd, e, y){
   if(e.res.truncated) return {why:"cut short at the row limit"};
   const f=(Array.isArray(e.res.fields)?e.res.fields:[]).find(x=>x&&x.id===CBM_FIG);
   if(!f) return {why: e.busy ? "still coming" : "not returned"};
-  if(f.mapped===false) return {why: blank(f.error) ? "not mapped" : `not mapped for a ${sd.kind} look-up`};
+  if(f.mapped===false) return {why: blank(f.error) ? "not mapped" : `not mapped for ${sd.kind==="snl"?"an SNL group":"a "+sd.kind} look-up`};
   if(/^Not run:/.test(String(f.error||""))) return {why: e.busy ? "still coming" : "didn't come back in time"};
   if(!blank(f.error)) return {why:"couldn't be read"};
   const rows=[], seen=new Set();
@@ -8849,7 +8944,7 @@ function cbmExport(){
   const rows=cbmRows(vm).map(c=>[c.name, c.code, who(c), n(c.b), c.b.why||c.b.none?"":s(c.bs), n(c.t), c.t.why||c.t.none?"":s(c.ts), n(c.p), c.p.why?"":s(c.ps), c.share.why?"n/d":c.share.none?"":s(c.share.v)]);
   const pad=k=>Array(k).fill("");
   const about=[["Year", String(vm.y)], ["Lines", vm.keys.length?vm.shownLines.join("; "):"All lines"], ["From", vm.keys.length?"Premiums by state and line (dpw_by_state_line)":"Premiums by state (dpw_by_state)"], ["Shown on the map", shown],
-    ["Note", CB_WHAT], ["Base", `${B}: ${run.base.label} (${run.base.kind==="group"?"NAIC group":"NAIC"} ${run.base.codes.join(", ")})`], ["Target", `${run.target.label} (${run.target.kind==="group"?"NAIC group":"NAIC"} ${run.target.codes.join(", ")})`]];
+    ["Note", CB_WHAT], ["Base", `${B}: ${run.base.label} (${kindWords(run.base.kind)} ${run.base.codes.join(", ")})`], ["Target", `${run.target.label} (${kindWords(run.target.kind)} ${run.target.codes.join(", ")})`]];
   if(cbChgOn()){   // "Change %" as the last column, and how it is worked out
     about.splice(4, 0, ["Change", `The pro forma against ${B} standalone: (pro forma less ${B}) over ${B}, in percent. New: only the target writes there.`]);
     return {name:`snl-combination-map-${TODAY()}`, sheet:"By state", cols:["State","Code","Written by",`${B} US dollars`,`${B} share %`,"Target US dollars","Target share %","Pro forma US dollars","Pro forma share %","Target's share of the state %","Change %"],
@@ -9082,7 +9177,7 @@ function cbpExport(){
   const about=[["State", M.state?`${M.name} (${M.state})`:"All states"], ["Year", String(M.y)], ["Lines", M.keys.length?CBM_VM.shownLines.join("; "):"All lines"], ["From", M.state?"Premiums by state and line (dpw_by_state_line)":"Premiums by line (dpw_by_line)"],
     [`${B} total US dollars`, total(M.b)], ["Pro forma total US dollars", total(M.p)],
     ["Shares", "Of each side's lines above zero; a line at zero or below is left out of the pie"], ...(chg?[["Change", `The pro forma's share less ${B}'s, in percentage points. New: only the target writes here.`]]:[]),
-    ["Note", CB_WHAT], ["Base", `${B}: ${run.base.label} (${run.base.kind==="group"?"NAIC group":"NAIC"} ${run.base.codes.join(", ")})`], ["Target", `${run.target.label} (${run.target.kind==="group"?"NAIC group":"NAIC"} ${run.target.codes.join(", ")})`]];
+    ["Note", CB_WHAT], ["Base", `${B}: ${run.base.label} (${kindWords(run.base.kind)} ${run.base.codes.join(", ")})`], ["Target", `${run.target.label} (${kindWords(run.target.kind)} ${run.target.codes.join(", ")})`]];
   return {name:`snl-combination-lines-${M.state?M.state.toLowerCase():"all-states"}-${M.y}-${TODAY()}`, sheet:"By line", cols:["Line of business", "In the pies as", `${B} US dollars`, `${B} share %`, "Pro forma US dollars", "Pro forma share %", ...(chg?["Change in share pts"]:[])],
     rows:[...rows, pad(w), ...about.map(x=>[...x, ...pad(w-2)])]};
 }
@@ -9800,7 +9895,7 @@ document.addEventListener("click", e=>{
     case "answer-copy": { const at=S.ask.turns[+t.dataset.turn]; if(at && at.status==="done") copyAnswer(at); break; }
     case "goto-source": { const el=document.getElementById(`src-${t.dataset.turn}-${t.dataset.n}`); if(el){ document.querySelectorAll(".srcs li.hit").forEach(x=>x.classList.remove("hit")); el.classList.add("hit"); el.scrollIntoView({block:"center"}); el.querySelector("button")?.focus({preventScroll:true}); } break; }
 
-    case "stat-kind": st.kind=t.dataset.k==="group"?"group":"company"; render(); break;
+    case "stat-kind": { const k=t.dataset.k==="group"||t.dataset.k==="snl"?t.dataset.k:"company"; if((k==="snl")!==(st.kind==="snl") && st.nf){ st.nf.matches=null; st.nf.err=""; st.nf.nl=null; } st.kind=k; st.formErr=""; render(); break; }
     case "stat-search": runStat(false); break;
     case "stat-refresh": runStat(true); break;
     case "stat-retry": runStat(false); break;
@@ -9818,7 +9913,7 @@ document.addEventListener("click", e=>{
     case "su-schema": suPickSchema(t.dataset.name||""); break;
     case "su-save": saveMapping(); break;
 
-    case "pf-kind": S.pf.kind=t.dataset.k==="group"?"group":"company"; S.pf.name=""; S.pf.find.matches=null; S.pf.formErr=""; render(); break;
+    case "pf-kind": S.pf.kind=t.dataset.k==="group"||t.dataset.k==="snl"?t.dataset.k:"company"; S.pf.name=""; S.pf.find.matches=null; S.pf.find.err=""; S.pf.formErr=""; render(); break;
     case "pf-find": pfLookup(); break;
     case "pf-choose": pfChoose(t.dataset.code, t.dataset.name); break;
     case "pf-facts": pfFacts(); break;

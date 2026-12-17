@@ -1,4 +1,5 @@
-// Statutory financials for SNL lookup: SNL Insurance Regulatory Data on Snowflake, by NAIC company or group code.
+// Statutory financials for SNL lookup: SNL Insurance Regulatory Data on Snowflake, by NAIC company or group code, or
+// by S&P's own SNL group key (SNL groups and sub-groups, when the mapping has entity.snl).
 // Built ready to switch on: until the Snowflake secrets are set, every action answers "not set up yet".
 // Any signed-in login may read; only Corp Dev logins may run Discover (it lists the account's views and columns).
 // Results are saved to public.snl_store, so the view opens from the last fetch and asks Snowflake only on Refresh.
@@ -9,8 +10,8 @@
 // Deploy: supabase functions deploy snl-statutory --no-verify-jwt
 //
 // POST /functions/v1/snl-statutory  {"action": ...}
-//   status                                     -> {configured, mapped, message, fields}
-//   query    {kind, codes, fromYear?, toYear?, fields?, refresh?}
+//   status                                     -> {configured, mapped, message, fields, snl: {mapped, find, list, fields}, ...}
+//   query    {kind, codes, fromYear?, toYear?, fields?, refresh?}   kind: "company", "group" or "snl" (SNL group keys)
 //                                              -> {entities, fields: [{id, label, unit, by, rows}], loaded, pending, ...}
 //            pending: figures that didn't fit in this call ("Not run"); the same query again carries on from there
 //   discover {like?, refresh?} or {view, refresh?}   (Corp Dev only)
@@ -21,6 +22,11 @@
 //                                              -> {results: [{institutionId, status, naicCompanyCode, naicGroupCode, naicGroupName, codes?}], asked, saved}
 //            NAIC codes for companies the company list has with an institution id and no NAIC code: one statement
 //            for the ids not answered before; codes found are saved to the company list where it has none
+//   snl-find {q, refresh?}                     (any login)
+//                                              -> {q, matches: [{key, name, level, members, latestYear}], more, source, fetchedAt, fromStore}
+//            SNL groups and sub-groups whose name contains q (or whose key is q): from the company list when it was
+//            loaded with its SNL group columns (no Snowflake cost), otherwise one statement through the mapping's
+//            entity.snl and entity.snlName, saved for a week
 //   screen   {year?, states?, lines?, filters?, growth?, group?, sort?, limit?}   (Corp Dev only; _shared/screen.ts)
 //                                              -> {year, premium, columns, rows, total, limit, cut, sort, notes, ...}
 //            the companies that fit, across every statutory filer, in one statement; nothing is saved or logged
@@ -34,6 +40,7 @@ import { type Db, supabaseDb } from "../_shared/db.ts";
 import { credsReady, Snowflake, SNOWFLAKE_NOT_CONFIGURED, snowflakeCreds, SnowflakeError } from "../_shared/snowflake.ts";
 import { discoverColumns, discoverSchemas, discoverViews, fieldStatus, getMapping, isViewName, loadedProblem, NOT_MAPPED, parseStatQuery, savedOrFreshStatutory, storedName } from "../_shared/statutory.ts";
 import { companiesMapped, companiesProblem, MAX_CODE_IDS, naicCodesFor } from "../_shared/statutory.ts";
+import { findSnlGroups, SNL_NOT_MAPPED, snlFindQuery, snlStatus, snlStatusWith } from "../_shared/statutory.ts";
 import { parseScreen, runScreen, SCREEN_BAD_HANDLE, SCREEN_GONE, SCREEN_HANDLE, SCREEN_ONLY_CORPDEV, SCREEN_TIMEOUT, ScreenError, screenLines, screenStatus } from "../_shared/screen.ts";
 
 export type Deps = { env: Env; fetch: typeof fetch; now?: () => number; whoIs?: WhoIs; db?: Db; sleep?: (ms: number) => Promise<void> };
@@ -70,11 +77,12 @@ async function serve(req: Request, deps: Deps, json: Json): Promise<Response> {
     switch (body.action) {
       case "status":
         return json(200, { configured, mapped, message: !configured ? SNOWFLAKE_NOT_CONFIGURED : !mapped ? NOT_MAPPED : null, fields, loadedProblem: loadedProblem(mapping.loaded),
-          companies: { mapped: companiesMapped(mapping), problem: companiesProblem(mapping.companies) }, screen: screenStatus(mapping) });
+          companies: { mapped: companiesMapped(mapping), problem: companiesProblem(mapping.companies) }, screen: screenStatus(mapping), snl: await snlStatusWith(mapping, db) });
 
       case "query": {
         const parsed = parseStatQuery(body, new Date(now).getUTCFullYear());
         if (!parsed.ok) return json(400, { error: "bad", message: parsed.message });
+        if (parsed.q.kind === "snl" && !snlStatus(mapping).mapped) return json(409, { error: "not_mapped", message: SNL_NOT_MAPPED });
         return json(200, await savedOrFreshStatutory(sf, db, creds.database, creds.schema, mapping, parsed.q, parsed.fields,
           { now, refresh: body.refresh === true, deadline: now + QUERY_TIME_MS, clock: nowFn }));
       }
@@ -101,6 +109,13 @@ async function serve(req: Request, deps: Deps, json: Json): Promise<Response> {
         const ids = [...new Set(raw)];
         if (!ids.length || ids.length > MAX_CODE_IDS || ids.some((x) => !/^[0-9]{1,12}$/.test(x))) return json(400, { error: "bad", message: `Give 1 to ${MAX_CODE_IDS} S&P institution ids (whole numbers).` });
         return json(200, await naicCodesFor(sf, db, creds.database, creds.schema, mapping, ids, { now }));
+      }
+
+      case "snl-find": {
+        // The name typed, nothing else: bound into one statement, never written into it.
+        const q = snlFindQuery(body.q);
+        if (q === null) return json(400, { error: "bad", message: "Type 2 to 60 characters of an SNL group's name, or its SNL key (such as GP1234567)." });
+        return json(200, await findSnlGroups(sf, db, creds.database, creds.schema, mapping, q, { now, refresh: body.refresh === true }));
       }
 
       case "screen":
@@ -138,7 +153,7 @@ async function serve(req: Request, deps: Deps, json: Json): Promise<Response> {
       }
 
       default:
-        return json(400, { error: "bad", message: "Unknown action. Use status, query or discover." });
+        return json(400, { error: "bad", message: "Unknown action. Use status, query, discover, codes or snl-find." });
     }
   } catch (e) {
     const answer = snowflakeAnswer(e);
