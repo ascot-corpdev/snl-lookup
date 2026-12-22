@@ -351,6 +351,10 @@ supabase secrets set CLAUDE_MODEL=claude-opus-5-5
 ```
 
 ```bash
+supabase secrets set CLAUDE_EFFORT=high
+```
+
+```bash
 supabase secrets set CHAT_SLICE_SECONDS=360
 ```
 
@@ -358,7 +362,19 @@ supabase secrets set CHAT_SLICE_SECONDS=360
 supabase secrets set ORG_NAME=...
 ```
 
-`ORG_NAME` is the company name Claude is told it works for; without it Claude is told it works for an insurer's team. `CLAUDE_MODEL` changes the model (the default is shown). Set `CHAT_SLICE_SECONDS=360` only on a paid Supabase plan (see [Supabase limits](#supabase-limits-that-matter)).
+`ORG_NAME` is the company name Claude is told it works for; without it Claude is told it works for an insurer's team. `CLAUDE_MODEL` changes the model for answers, tables, filing summaries and profile text (the default is shown). `CLAUDE_EFFORT` sets how deeply Claude thinks about a question: `high` (the default), `medium` or `low`; lower is quicker and cheaper. Set `CHAT_SLICE_SECONDS=360` only on a paid Supabase plan (see [Supabase limits](#supabase-limits-that-matter)).
+
+**Trying Claude Opus 5.6.** The code is ready for it, but the default stays Opus 5.5. The list price is the same, and it may take longer on a step. Anthropic keeps Opus 5.6 requests for 30 days, which 5.5 doesn't require, so check that this is acceptable first. To switch:
+
+```bash
+supabase secrets set CLAUDE_MODEL=claude-opus-5-6
+```
+
+If steps run out of time, set `CLAUDE_EFFORT=medium`. To go back to the defaults:
+
+```bash
+supabase secrets unset CLAUDE_MODEL CLAUDE_EFFORT
+```
 
 Each login can ask 40 questions a day, counted from midnight UTC. To change that (0 means no limit):
 

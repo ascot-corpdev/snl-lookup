@@ -620,6 +620,11 @@ export function anthropicReason(e: unknown): string {
 }
 /** Words of a 400 that complain about the shape or the strict tools, not about anything else in the request. */
 export const SCHEMA_REFUSAL = /grammar|schema|strict tool|too complex|compil|too many (?:optional|union|strict|tools|parameters)/i;
+/** True when a reply stopped because it never fitted the shape or the strict tools it had to follow (newer models
+    only). The reply is billed but cut short, so nothing in it may be read or run. The installed SDK doesn't list this
+    stop reason yet, hence the plain text comparison. */
+export const schemaFailed = (m: { stop_reason: string | null }): boolean => m.stop_reason === "schema_enforcement_failed";
+
 /** True for a 400 that refuses the request's shape or strict tools: worth one more try without the constraint. */
 export function schemaRefused(e: unknown): boolean {
   return e instanceof Anthropic.APIError && e.status === 400 && SCHEMA_REFUSAL.test(anthropicReason(e));
@@ -675,6 +680,12 @@ export async function makeDigest(front: Extract<FrontPages, { ok: true }>, meta:
     catch (e) {
       if (!schemaRefused(e)) throw e;
       console.error(`Anthropic refused the summary's shape, so it is asked for once more without it: ${anthropicReason(e)}`);
+      message = await ask(false);
+    }
+    if (message && schemaFailed(message)) {
+      console.error("the summary's shape couldn't be met, so it is asked for once more without it");
+      st.model = message.model;
+      addUsage(st, message.model, message.usage);
       message = await ask(false);
     }
     if (!message) return out(MAKE_NOTES.timeout);

@@ -22,7 +22,7 @@ import { cutPages, openPdf, originalPage, rangeText } from "./pdf.ts";
 import { SET_MEMBERS } from "./filings.ts";
 import { afterAnswerPrompt, buildDigest, checkDigest, DIGEST, type Digest, digestOf, jsonIn, mergeRanges, metaFrom, pagesIn, type PageRange, readText, saveDigest, savedDigests, summaryDocument } from "./digest.ts";
 import { askMarketIndex, CLAUDE_ROWS, marketIndexNote } from "./marketindex.ts";
-import { anthropicReason, askJsonPrompt, claudeProblem as digestProblem, schemaRefused } from "./digest.ts";
+import { anthropicReason, askJsonPrompt, claudeProblem as digestProblem, schemaFailed, schemaRefused } from "./digest.ts";
 
 
 
@@ -235,6 +235,15 @@ export const TOOLS: Anthropic.Beta.BetaTool[] = [
 export const LOOSE_TOOLS: Anthropic.Beta.BetaTool[] = TOOLS.map(({ strict: _strict, ...t }) => t);
 /** The tools an answer sends on every step: strict unless Anthropic has refused them in this answer. */
 export const toolsFor = (st: Pick<ChatState, "looseTools">): Anthropic.Beta.BetaTool[] => (st.looseTools ? LOOSE_TOOLS : TOOLS);
+/** Turns strict off for the rest of an answer. Claude's thinking is only valid with the exact tools it was written
+    under (newer models refuse the whole request otherwise), so thinking from earlier steps is taken out, all of it.
+    What Claude said, its lookups and their results stay. */
+export function goLoose(st: Pick<ChatState, "looseTools" | "messages">): void {
+  st.looseTools = true;
+  st.messages = st.messages.map((m) => (m.role === "assistant" && Array.isArray(m.content)
+    ? { ...m, content: m.content.filter((b) => b.type !== "thinking" && b.type !== "redacted_thinking") } : m))
+    .filter((m) => m.content?.length !== 0);
+}
 /** Field ids Claude wrote for query_statutory, as the ids the app knows (spacing and capitals ignored); bad holds the
     ones that match none. */
 export function statFieldsFrom(v: unknown): { fields: string[]; bad: string[] } {
@@ -296,6 +305,8 @@ export type ChatState = {
   /** Claude's effort for the rest of this answer, lowered after a step ran out of time or was stopped (missing is
       "high"). Kept, so every later step sends the same request and reads the prompt cache. */
   effort?: Effort;
+  /** The effort this answer started at, when CLAUDE_EFFORT set one other than high (missing is "high"). */
+  startEffort?: Effort;
   /** The reply in flight, saved before it is sent, so the pick-up after a function call that died can tell how far
       into the reply it died. Cleared once the reply comes back. */
   reply?: { at: number; allowMs: number; full: boolean; effort: Effort; attempt: number };
@@ -307,6 +318,11 @@ export type Turn = { question: string; answer: string };
 // ---------- a step that takes too long ----------
 
 export type Effort = "high" | "medium" | "low";
+/** The effort an answer starts at: the optional CLAUDE_EFFORT secret (high, medium or low). Anything else is high. */
+export function startingEffort(v: string | undefined): Effort {
+  const e = (v ?? "").trim().toLowerCase();
+  return e === "medium" || e === "low" ? e : "high";
+}
 /** One reply that didn't come back. kind: "time" (stopped by the app's timer), "late" (the function call died close
     to the reply's allowance, so taken as the time limit) or "early" (it died well before: not the clock). full: the
     reply had a whole function call to itself. counted: it counts as one of STEP_TRIES attempts at its step. started:
@@ -382,11 +398,12 @@ function logSlow(r: SlowRec): void {
 
 // ---------- what an answer costs ----------
 
-// Anthropic's list prices in US dollars per million tokens, at the time of writing (November 2026). They give the
+// Anthropic's list prices in US dollars per million tokens, at the time of writing (December 2026). They give the
 // reader an estimate; the Anthropic console is the record of what was actually charged. To change a price or
 // add a model, edit this table. A served model id matches its own entry, or its entry followed by a dash and a
 // date (claude-opus-5-5-20261101). A model not listed here is shown as "cost n/d", never guessed.
 export const PRICES: Record<string, { input: number; output: number; cacheRead: number }> = {
+  "claude-opus-5-6": { input: 4.00, output: 20.00, cacheRead: 0.20 },
   "claude-opus-5-5": { input: 4.00, output: 20.00, cacheRead: 0.20 },
   "claude-opus-5": { input: 5.00, output: 25.00, cacheRead: 0.50 },
   "claude-opus-4-8": { input: 5.00, output: 25.00, cacheRead: 0.50 },
@@ -756,7 +773,13 @@ export async function runJob(jobId: string, ctx: ChatCtx, pickedUp: { heartbeatA
     if (st.orphans?.length) { await deleteFiles(client, st.orphans); st.orphans = []; await commit(); }
     const api = makeApi(ctx, st, cap);
     // Worked out once and kept: Claude must see the same system prompt on every step of an answer.
-    if (st.refs === undefined) { st.refs = await referenceText(db, api, ctx.now()) + await marketIndexNote(db); await commit(); }
+    // CLAUDE_EFFORT is read here too, so changing the secret never changes an answer half way through.
+    if (st.refs === undefined) {
+      const effort = startingEffort(ctx.env("CLAUDE_EFFORT"));
+      if (effort !== "high") st.effort = st.startEffort = effort;
+      st.refs = await referenceText(db, api, ctx.now()) + await marketIndexNote(db);
+      await commit();
+    }
     // The tools and the system prompt are cached at their own breakpoint; the top-level cache_control below caches
     // the conversation so far, documents included, so a later step reads them from the cache.
     const system: Anthropic.Beta.BetaTextBlockParam[] = [{ type: "text", text: systemPrompt(orgName(ctx.env)) }, { type: "text", text: st.refs, cache_control: { type: "ephemeral" } }];
@@ -844,7 +867,7 @@ export async function runJob(jobId: string, ctx: ChatCtx, pickedUp: { heartbeatA
         if (!timedOut) {
           if (st.looseTools || !schemaRefused(e)) throw e;
           console.error(`Anthropic refused the strict tools, so this answer carries on with strict off: ${anthropicReason(e)}`);
-          st.looseTools = true;
+          goLoose(st);
           await commit();
           try { message = await ask(); } catch (e2) { if (!timedOut) throw e2; }
         }
@@ -881,6 +904,16 @@ export async function runJob(jobId: string, ctx: ChatCtx, pickedUp: { heartbeatA
       st.cachedAt = ctx.now();
 
       if (message.stop_reason === "refusal") throw new Plain("Claude declined this question. Try rephrasing it.");
+      // Claude couldn't fit its reply to the strict tools: the reply is cut short, so none of it is shown, run or kept.
+      // The step is asked for again with strict off, which can't fail this way (each tool checks its own input).
+      if (schemaFailed(message)) {
+        if (st.looseTools) throw new Plain("Claude's reply came back unreadable. Ask again.");
+        console.error("Claude's reply didn't fit the strict tools, so this answer carries on with strict off");
+        goLoose(st);
+        await commit();
+        await db.updateJob(jobId, { partial: "" });
+        continue;
+      }
       const { content, calls } = echoable(message.content);
       if (message.stop_reason === "pause_turn") { st.messages.push({ role: "assistant", content }); await commit(); continue; }
 
@@ -920,7 +953,7 @@ export async function runJob(jobId: string, ctx: ChatCtx, pickedUp: { heartbeatA
     }
 
     for (const line of partReadNotes(st.docs)) cap(line);
-    if (st.effort && st.effort !== "high") cap(lighterCap(st.effort));
+    if (st.effort && st.effort !== (st.startEffort ?? "high")) cap(lighterCap(st.effort));
     const result = {
       answer: st.final!.answer, sources: st.final!.sources, table, lookups: st.lookups, caps: st.caps, model: st.model,
       usage: answerUsage(st),
@@ -1077,6 +1110,12 @@ export async function buildTable(client: Anthropic, model: string, question: str
     message = await ask(false);
   }
   addUsage(st, message.model, message.usage);
+  if (shaped && schemaFailed(message)) {
+    console.error("the table's shape couldn't be met, so it is asked for once more without it");
+    shaped = false;
+    message = await ask(false);
+    addUsage(st, message.model, message.usage);
+  }
   // Anything other than a complete, readable reply is a failure the caller reports. Only "no table needed" is null.
   if (message.stop_reason !== "end_turn") throw new Plain(`The table request stopped early (${message.stop_reason}).`);
   const raw = message.content.filter((b): b is Anthropic.Beta.BetaTextBlock => b.type === "text").map((b) => b.text).join("");

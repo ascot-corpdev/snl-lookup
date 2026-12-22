@@ -101,7 +101,7 @@ const AT_6B3C1BD = {
   ok("the full profile's draft shape is under a quarter of its size at 6b3c1bd, with no enum, union or bound", now.profile.nodes * 4 <= AT_6B3C1BD.profile.nodes && now.profile.props * 4 <= AT_6B3C1BD.profile.props && now.profile.enumValues + now.profile.unions + now.profile.bounded === 0, now.profile);
   ok("the filings profile's draft shape is the same generic one, so its 11 sections cost the grammar nothing", P.FP_TEXT_SCHEMA === P.TEXT_SCHEMA && P.FP_SECTIONS.length === 11 && now.filingsProfile.nodes <= 12);
   ok("the shape names no section: adding a section can't make it bigger", P.SECTIONS.every((s: string) => !JSON.stringify(P.TEXT_SCHEMA).includes(`"${s}"`)) && P.FP_SECTIONS.every((s: string) => !JSON.stringify(P.FP_TEXT_SCHEMA).includes(`"${s}"`)));
-  ok("the strict tools hold no long enum: query_statutory's 49 field ids are plain text, checked in code", now.strictTools.enumValues <= 6 && (C.TOOLS as any[]).every((t) => JSON.stringify(t.input_schema).match(/"enum":\[[^\]]*\]/g)?.every((e: string) => e.split(",").length <= 4) ?? true), now.strictTools);
+  ok("the strict tools hold no long enum: query_statutory's 49 field ids are plain text, checked in code", now.strictTools.enumValues <= 7 && (C.TOOLS as any[]).every((t) => JSON.stringify(t.input_schema).match(/"enum":\[[^\]]*\]/g)?.every((e: string) => e.split(",").length <= 4) ?? true), now.strictTools);
   ok("a summary's rate figure names are plain text too (the rules list them), so its shape is smaller than at 6b3c1bd", now.digest.enumValues < AT_6B3C1BD.digest.enumValues, now.digest);
 }
 
