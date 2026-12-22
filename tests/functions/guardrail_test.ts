@@ -39,7 +39,8 @@ function world(script: Parameters<typeof fakeAnthropic>[0], secrets: Record<stri
 
 // ---------- the price list ----------
 {
-  ok("the price list has the seven models, each with input, output and cache read prices", same(Object.keys(PRICES).sort(), ["claude-fable-5-2", "claude-haiku-5-5", "claude-opus-4-8", "claude-opus-5", "claude-opus-5-5", "claude-sonnet-5", "claude-sonnet-5-5"])
+  ok("the price list has the eight models, each with input, output and cache read prices", same(Object.keys(PRICES).sort(), ["claude-fable-5-2", "claude-haiku-5-5", "claude-opus-4-8", "claude-opus-5", "claude-opus-5-5", "claude-opus-5-6", "claude-sonnet-5", "claude-sonnet-5-5"])
+    && same(PRICES["claude-opus-5-6"], { input: 4, output: 20, cacheRead: 0.2 })
     && same(PRICES["claude-opus-5-5"], { input: 4, output: 20, cacheRead: 0.2 }) && same(PRICES["claude-opus-5"], { input: 5, output: 25, cacheRead: 0.5 }) && same(PRICES["claude-opus-4-8"], { input: 5, output: 25, cacheRead: 0.5 })
     && same(PRICES["claude-sonnet-5-5"], { input: 2, output: 10, cacheRead: 0.1 }) && same(PRICES["claude-sonnet-5"], { input: 2, output: 10, cacheRead: 0.2 }) && same(PRICES["claude-fable-5-2"], { input: 8, output: 40, cacheRead: 0.2 })
     && same(PRICES["claude-haiku-5-5"], { input: 0.1, output: 0.5, cacheRead: 0.01 }) && CACHE_WRITE_FACTOR === 1.25, PRICES);

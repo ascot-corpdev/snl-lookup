@@ -28,7 +28,7 @@ import { type Spgmi, SpgmiError } from "./spgmi.ts";
 import { entityWords, type Kind, MAP_ONLY_FIELDS, type Mapping, savedOrFreshStatutory, STAT_FIELDS, type StatField, type StatFieldId, type StatResult } from "./statutory.ts";
 import { addUsage, answerUsage, DEFAULT_MODEL, FALLBACK_BETA, makeClient, newState, type Segment } from "./chat.ts";
 import type { IndexRow, IndexState } from "./db.ts";
-import { anthropicReason, askJsonPrompt, jsonIn, schemaRefused } from "./digest.ts";
+import { anthropicReason, askJsonPrompt, jsonIn, schemaFailed, schemaRefused } from "./digest.ts";
 import { claudeProblem, type Digest, DIGEST_VERSION, digestOf, formKey, RATE_MORE_KEYS, type RateMoreKey, savedDigests, versionOf } from "./digest.ts";
 import { type FilingFlag, FLAG_MEANING, flagSearchRow, type FlagKind, LARGE_RATE_CHANGE_PCT } from "./watch.ts";
 
@@ -1363,6 +1363,13 @@ export async function askClaude<T extends { by: "plain" | "claude"; note: string
     catch (e) {
       if (timedOut || !schemaRefused(e)) throw e;
       console.error(`Anthropic refused ${a.what ?? "the profile text"}'s shape, so it is asked for once more without it: ${anthropicReason(e)}`);
+      shaped = false;
+      message = await ask(false);
+    }
+    if (shaped && schemaFailed(message)) {
+      console.error(`${a.what ?? "the profile text"}'s shape couldn't be met, so it is asked for once more without it`);
+      st.model = message.model;
+      addUsage(st, message.model, message.usage);
       shaped = false;
       message = await ask(false);
     }

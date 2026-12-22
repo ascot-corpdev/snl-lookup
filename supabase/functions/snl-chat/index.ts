@@ -9,7 +9,7 @@
 //
 // Secrets: ANTHROPIC_API_KEY, plus the S&P and Snowflake secrets the other two functions use.
 // Optional: CLAUDE_MODEL (default claude-opus-5-5), CHAT_SLICE_SECONDS (default 110; set 360 on a paid
-// Supabase plan), CHAT_DAILY_LIMIT (questions each login may start in a UTC day; default 40, 0 for no limit),
+// Supabase plan), CLAUDE_EFFORT (how deeply Claude thinks: high, medium or low; default high), CHAT_DAILY_LIMIT (questions each login may start in a UTC day; default 40, 0 for no limit),
 // ALLOWED_ORIGIN.
 // Deploy: supabase functions deploy snl-chat --no-verify-jwt
 //
